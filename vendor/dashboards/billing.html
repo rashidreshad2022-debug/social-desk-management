@@ -1,0 +1,556 @@
+<!doctype html><html lang="en-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Social Desk Dashboard</title><style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#17283a;background:#f2f6fa}[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0}header{background:#12263b;color:white;padding:2.4rem max(5vw,calc((100vw - 1120px)/2))}h1,h2,h3,p{margin:0 0 .6rem}header p{color:#c6d8ea}header span{color:#84e6c8;font-size:.82rem;letter-spacing:.13em;font-weight:700}main{max-width:1150px;margin:auto;padding:1.3rem}nav,.actions,.filters{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center}nav{margin-bottom:1rem}button,a.button{font:inherit;border:1px solid #aec1cf;border-radius:.55rem;background:white;color:#103c5a;padding:.55rem .8rem;text-decoration:none;cursor:pointer}button.primary,a.primary,nav a[aria-current=page]{background:#08665b;border-color:#08665b;color:white}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #448ddd;outline-offset:2px}.panel{background:white;border:1px solid #d8e3eb;border-radius:.85rem;padding:1.25rem;margin-bottom:1rem;min-width:0}.layout{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:1rem;align-items:start}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin:.9rem 0}.metric{background:#eef5f7;border-radius:.6rem;padding:.6rem;text-align:center}.metric b{display:block;font-size:1.35rem}.muted{color:#4d6174}.notice{background:#e5f4ef;border-radius:.55rem;padding:.65rem .8rem;margin:.75rem 0;color:#204b42}.row{width:100%;display:block;text-align:left;margin-top:.45rem;overflow-wrap:anywhere}.row small{display:block;color:#4d6174}label{display:block;font-weight:600;margin:.45rem 0}input,select,textarea{display:block;width:100%;border:1px solid #aebfcd;padding:.5rem;font:inherit;border-radius:.4rem;background:white;color:#17283a}textarea{resize:vertical}.filters label{flex:1;min-width:7rem}.fields{display:grid;grid-template-columns:1fr 1fr;gap:0 .65rem}.wide{grid-column:1/-1}pre{white-space:pre-wrap;overflow-wrap:anywhere}#printable{display:none}#status{min-height:1.5em}@media(max-width:730px){.layout{grid-template-columns:1fr}.fields{grid-template-columns:1fr}header{padding:1.5rem 1.3rem}}@media print{header,main{display:none!important}#printable{display:block;padding:1cm;color:#111}}
+
+[hidden]{display:none!important}.top{display:flex;gap:1rem;justify-content:space-between;align-items:flex-end}.top .actions .button{display:inline-block}.intro{max-width:760px;margin:1rem auto}.chatbox{position:relative;background:#f4f8fa;border:1px solid #d8e3eb;border-radius:1rem;padding:1rem}.chatbox textarea{border:none;background:white;min-height:8rem;margin-top:.45rem}.subtitle{margin-bottom:1rem}.stage{max-width:55ch}.chip{display:inline-block;margin:.4rem 0;font-size:.78rem;font-weight:700;letter-spacing:.08em;color:#075f50}.dashboard-top{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}.ship{margin:1rem 0;padding:0.65rem;border:1px solid #d8e3eb;border-radius:.55rem}.totals{font-size:1.2rem;font-weight:750;margin:.9rem 0}.small-text{font-size:.875rem}.status{min-height:1.5em}.two{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}.mobile-break{overflow-wrap:anywhere}
+@media(max-width:580px){.top{align-items:flex-start;flex-direction:column}.two{grid-template-columns:1fr}}@media print{#printable h1{font-size:28pt}#printable pre{font:inherit;white-space:pre-wrap}}
+.micline{display:flex;align-items:center;gap:.5rem}.micline label{margin:0}.micline select{width:auto;margin-inline-start:auto;font-size:.875rem}.mic{display:inline-grid;place-items:center;min-width:2.75rem;min-height:2.75rem;padding:.45rem}.mic svg{width:1.25rem;height:1.25rem}.mic[aria-pressed=true]{background:#fce5df;border-color:#ad4033;color:#7d2118}.entry-actions{margin-top:.65rem}.chatbox textarea{min-height:5.5rem}.transcript{white-space:pre-wrap;overflow-wrap:anywhere}
+.doc-choice{font-size:.875rem;margin:0}.doc-choice select{width:auto;display:inline-block;margin-inline-start:.25rem}body.review-mode .layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}body.review-mode #draftPanel{grid-column:1;grid-row:1}@media(max-width:730px){body.review-mode .layout{grid-template-columns:minmax(0,1fr)}}.voice-row{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:.6rem 0;padding:.55rem .65rem;background:#fff4f1;border:1px solid #ecbbb0;border-radius:.55rem}.voice-row strong,.voice-row button{color:#842719}.level-track{width:clamp(71px,18vw,155px);height:.6rem;border-radius:1rem;background:#e1e9ef;overflow:hidden}.level-track i{display:block;width:100%;height:100%;background:#167563;transform:scaleX(0);transform-origin:left center}.level-label{font-size:.875rem;color:#4d6174}.field-tag{display:inline-block;margin-inline-start:.35rem;font-size:.75rem;font-weight:650;border-radius:.3rem;padding:.05rem .35rem;background:#e9f3ff;color:#124c76}.field-tag.required{background:#fce7e4;color:#852820}.field-missing input,.field-missing select,.field-missing textarea{border:2px solid #aa6b0c;background:#fff4c2}.field-help{display:block;margin-top:.2rem;color:#713a00;font-size:.875rem;font-weight:600}
+/* Keep billing navigation visible while forms and history scroll. */
+.billing-bar{position:sticky;top:0;z-index:20;padding:.55rem max(1rem,calc((100vw - 1120px)/2));box-shadow:0 2px 8px #12263b25}
+.billing-bar-inner{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:center;justify-content:space-between}
+.billing-bar h1{font-size:1rem;margin:0;line-height:1.3}
+.billing-bar nav{margin:0;gap:.3rem;flex-wrap:nowrap}
+.billing-bar .button{display:inline-flex;align-items:center;min-height:44px;padding:.38rem .7rem;font-size:.875rem}
+.billing-bar a[aria-current=page]{background:#07665a;border-color:#84e6c8;color:#fff}
+html{scroll-padding-top:6.5rem}
+@media(max-width:420px){.billing-bar{padding:.42rem .65rem}}
+
+.hub-bar{position:sticky;top:0;z-index:20;background:#12263b;color:#fff;padding:.6rem max(.65rem,calc((100vw - 1120px)/2));box-shadow:0 2px 8px #12263b25}
+.hub-row{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem}
+.hub-brand{font-size:1rem;margin-inline-end:.3rem;color:#fff;font-weight:750;text-decoration:none}.hub-brand:hover{text-decoration:underline}
+.hub-row nav{margin:0;gap:.3rem}
+.hub-bar .button{display:inline-flex;min-height:40px;align-items:center;padding:.32rem .62rem;font-size:.875rem}
+.hub-bar a[aria-current=page]{background:#07665a;border-color:#84e6c8;color:white}
+.hub-views{display:flex;align-items:center;gap:.6rem;margin-top:.4rem;border-top:1px solid #ffffff38;padding-top:.35rem}
+.hub-views h1{font-size:.95rem;margin:0}.hub-views nav{margin:0}
+#hubHome .hub-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:1rem;margin-top:1rem}
+.hub-cards a{display:block;padding:1rem;min-height:88px}
+.hub-cards span{display:block;color:#4d6174;margin-top:.4rem;font-size:.875rem}
+#opsList .row[aria-pressed=true]{border:2px solid #08665b}
+#opsStatus{margin-top:.55rem;min-height:1.5em}
+html{scroll-padding-top:9rem}
+@media print{.hub-bar{display:none!important}}
+</style><header class="hub-bar"><div class="hub-row"><a class="hub-brand" href="#home">Social Desk Dashboard</a><nav aria-label="Social Desk sections"><a class="button" id="hubBilling" href="#chat">Quotes &amp; Invoices</a><a class="button" id="hubTeam" href="#team">Team Work Center</a><a class="button" id="hubWebsite" href="#website">Website Content Management</a></nav></div><div class="hub-views" id="hubBillingViews"><h1>Quotes &amp; Invoices</h1><nav class="actions" aria-label="Billing views"><a id="chatTab" class="button" href="#chat">Chat</a><a id="dashboardTab" class="button" href="#dashboard">Dashboard</a></nav></div></header>
+<main>
+<section id="chatView" class="intro panel"><h2>Chat</h2>
+<form class="chatbox" id="instructionForm"><div class="micline"><label for="instruction">Your instruction</label><button type="button" class="mic" id="mic" aria-label="Start microphone" aria-pressed="false" title="Start microphone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg></button><select id="speechLanguage" aria-label="Voice language" title="Voice language"><option value="en-CA">English</option><option value="fa-IR">Persian</option><option value="fa-AF">Dari (if supported)</option></select></div>
+<div class="voice-row" id="voiceRow" hidden><strong id="recordingLabel">Waiting for mic…</strong><div id="meter" class="level-track" aria-hidden="true" hidden><i id="meterFill"></i></div><span id="meterLabel" class="level-label">Mic level</span><button type="button" id="endVoice">End</button></div>
+<textarea id="instruction" maxlength="16000" rows="3" placeholder="Invoice for Ahmad from Maple Services for CAD 100"></textarea>
+<div class="actions entry-actions"><label class="doc-choice">Document type if not stated <select id="defaultDoc"><option value="Invoice">Invoice</option><option value="Quote">Quote</option></select></label><button type="submit" class="primary" id="review">Create draft</button></div></form>
+<p id="chatStatus" class="status" role="status"></p><p class="muted small-text">Voice uses your browser’s speech service, which may process audio online. Nothing is sent to your customer automatically.</p></section>
+<section id="dashboardView" hidden><div id="pendingComposer" class="notice" hidden><p id="pendingCopy">Your instruction is ready. Open it in the draft form.</p><button type="button" class="primary" id="createFromDashboard">Create draft from instruction</button></div><div class="dashboard-top"><h2>Dashboard</h2></div><p class="muted subtitle">This history is private to this browser. Previously sent emails are not imported automatically.</p>
+<div class="layout"><section class="panel"><h3>Quotes &amp; invoice history</h3>
+<div class="filters"><label>Customer or invoice number<input id="query" placeholder="e.g. Ahmad or INV-001"></label><label>Seller / company<input id="company" placeholder="Company name"></label><label>Created date<select id="day"><option value="all">All dates</option><option value="0">Today</option><option value="1">Yesterday</option><option value="2">Two days ago</option><option value="exact">Pick a date</option></select></label><label id="onLabel" hidden>On date<input id="onDate" type="date"></label></div>
+<p class="muted small-text">Dates use Toronto time. “Delivery recorded” means you logged it yourself.</p><div id="list"></div></section>
+<section class="panel" id="draftPanel"><h3 id="formTitle">New draft</h3><p id="status" class="status" role="status"></p><p class="muted small-text">Yellow fields are missing required information. Optional fields can stay blank.</p><details id="sourceNote" hidden><summary>Original instruction</summary><p class="transcript" id="sourceInstruction"></p></details><form id="form"><div id="fields" class="fields"></div><p id="total" class="totals"></p><div class="actions"><button type="submit" class="primary">Save draft</button><button id="print" type="button">Print / Save PDF</button><button id="emailDraft" type="button">Open email draft</button><button id="clear" type="button">New draft</button></div></form>
+<details class="ship" id="numbering"><summary>Numbering setup</summary><p id="numberingInfo" class="muted small-text"></p><p id="numberingTarget" class="small-text"></p><div id="numberingControls"><label>Last reference used by this company<input id="lastRef" maxlength="140" placeholder="e.g. MAP-0042"></label><p class="muted small-text">For the seller and document type selected above. Enter the last issued reference, not the next one. It must end with a number.</p><button type="button" id="saveSeries">Use this sequence</button></div><p id="numberingStatus" class="small-text" role="status"></p></details>
+<details id="delivery" class="ship" hidden><summary>Record a delivery you already made</summary><p class="muted small-text">Does not send an email or verify delivery.</p><div class="two"><label>Delivery date<input id="deliveryDate" type="date"></label><label>Recipient or channel<input id="recipient" maxlength="140"></label></div><button id="log" type="button">Record delivery</button></details>
+
+</section></div></section><section id="hubHome" class="panel" hidden><h1>Social Desk Dashboard</h1><p class="muted">Choose a workspace. The menu stays at the top.</p><div class="hub-cards"><a class="button" href="#chat"><strong>Quotes &amp; Invoices</strong><span>Create drafts and find invoice history.</span></a><a class="button" href="#team"><strong>Team Work Center</strong><span>Create and track assignments.</span></a><a class="button" href="#website"><strong>Website Content Management</strong><span>Organize drafts by site and section.</span></a></div></section>
+<section id="hubOps" hidden><h1 id="opsHeading"></h1><p id="opsSummary" class="muted subtitle"></p>
+<div class="layout"><section class="panel"><h2 id="opsHistory"></h2><div id="opsMetrics" class="metrics"></div><div class="filters"><label>Search <input id="opsQuery" type="search" placeholder="Name, company or project"></label><label>Status <select id="opsStatusFilter"></select></label><label>From <input id="opsSince" type="date"></label><label>To <input id="opsUntil" type="date"></label></div><div id="opsList"></div></section>
+<section class="panel"><h2 id="opsFormTitle"></h2><form id="opsForm"><div id="opsFields" class="fields"></div><div class="actions"><button class="primary" type="submit">Save record</button><button type="button" id="opsNew">New record</button><button type="button" id="opsExample">Load sample</button></div></form><p id="opsStatus" role="status"></p><p class="muted small-text">Saved in this browser only. Nothing is sent to staff or published.</p></section></div></section></main><section id="printable"></section>
+<script>
+const $=id=>document.getElementById(id);
+let recognition=null,suppress=false;
+let lastPrepared='';
+const specs={billing:{title:'Quotes & Invoices',desc:'Keep a searchable history, prepare a quote or invoice and save it as a PDF.',fields:[['title','Reference number','text',true],['person','Customer'],['group','Seller'],['kind','Document type',['Invoice','Quote']],['issued','Issue date','date'],['due','Due or expiry date','date'],['email','Customer email','email',true],['base','Subtotal (CAD)','money'],['tax','Tax amount (CAD), enter 0 if confirmed','money'],['notes','Items, quantities and terms','textarea']],states:['Draft','Ready for review']}};
+const money=new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'});
+const zone=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'});
+function dayKey(d){const p=Object.fromEntries(zone.formatToParts(d).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day}
+function filterDay(offset, today=new Date()){
+ const d=new Date(dayKey(today)+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()-offset);return d.toISOString().slice(0,10);
+}
+function cents(value){
+ if(typeof value!=='string'||!/^\d{1,8}(?:\.\d{1,2})?$/.test(value))throw Error('Enter a valid CAD amount with up to two decimal places.');
+ const [a,b='']=value.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));
+}
+function validEmail(v){return /^[A-Z0-9._+-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,}$/i.test(v);}
+function normal(raw, section){
+ const spec=specs[section], out={};
+ for(const [key,label,kind,optional] of spec.fields){
+  const v=raw[key]; if(optional&&(v==null||v===''))continue; if(typeof v!=='string'||!v.trim())throw Error(label+' is required.');
+  const val=v.trim(), lim=kind==='textarea'?12000:140;
+  if(val.length>lim)throw Error(label+' exceeds '+lim+' characters.');
+  if(kind==='money')cents(val);
+  if(kind==='date'&&(!/^\d{4}-\d\d-\d\d$/.test(val)||!Number.isFinite(Date.parse(val))||new Date(val).toISOString().slice(0,10)!==val))throw Error(label+' is invalid.');
+  if(kind==='email'&&!validEmail(val))throw Error('Enter a valid customer email address.');
+  if(Array.isArray(kind)&&!kind.includes(val))throw Error(label+' is invalid.');
+  out[key]=val;
+ }
+ if(out.issued&&out.due<out.issued)throw Error('Due or expiry date cannot be before the issue date.');
+ if(!spec.states.includes(raw.state))throw Error('Choose a valid status.');
+ out.state=raw.state;
+ return out;
+}
+function fromChat(json, section){
+ const v=JSON.parse(json);if(!v||v.schema!=='social-desk-draft/1'||v.section!==section||!v.record||Array.isArray(v.record))throw Error('Choose a Social Desk draft for this section.');
+ return normal({...v.record,state:'Draft'},section);
+}
+const key='social-desk-dashboard-v1', view='billing', seriesKey='social-desk-billing-series-v1';
+const labels={'customer name':'person','نام مشتری':'person','seller name':'group','نام شرکت':'group','قیمت کل':'base','توضیحات':'notes',customer:'person',client:'person',buyer:'person','bill to':'person','مشتری':'person','خریدار':'person',seller:'group',issuer:'group',company:'group','شرکت':'group','فروشنده':'group',reference:'title','invoice number':'title','quote number':'title','number':'title','شماره':'title',subtotal:'base',amount:'base','مبلغ':'base','قیمت':'base',tax:'tax','مالیات':'tax',date:'issued','issue date':'issued','invoice date':'issued','quote date':'issued','customer email':'email',email:'email','ایمیل':'email','تاریخ صدور':'issued','تاریخ پرداخت':'due','مهلت':'due',due:'due','due date':'due',expiry:'due','تاریخ':'issued',details:'notes',item:'notes',items:'notes','شرح':'notes','جنس':'notes',type:'kind','نوع':'kind'};
+function latinDigits(x){return x.replace(/[۰-۹٠-٩]/g,c=>String((c.charCodeAt(0)-(c>='۰'?1776:1632))))}
+function parseDate(s,now=new Date()){
+ const v=s.trim(), rel=v.toLowerCase();
+ if(['today','امروز'].includes(rel))return dayKey(now);
+ if(['tomorrow','فردا'].includes(rel))return filterDay(-1,now);
+ if(['yesterday','دیروز'].includes(rel))return filterDay(1,now);
+ if(/^\d{4}-\d\d-\d\d$/.test(v))return Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v?v:'';
+ if(/^(?:[a-z]{3,9} \d{1,2}(?:st|nd|rd|th)?,? \d{4}|\d{1,2} [a-z]{3,9} \d{4})$/i.test(v)){
+  const n=Date.parse(v.replace(/(\d)(?:st|nd|rd|th)\b/ig,'$1')+' 12:00:00 UTC');
+  if(Number.isFinite(n)){const d=new Date(n);if(d.getUTCDate()===Number(v.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/i)[1]))return d.toISOString().slice(0,10);}
+ }
+ return '';
+}
+function normalizeSpokenAmounts(text){
+ const amounts={'one hundred':'100','a hundred':'100','two hundred':'200','three hundred':'300','four hundred':'400','five hundred':'500','one thousand':'1000','a thousand':'1000','یک صد':'100','یکصد':'100','صد':'100','دویست':'200','سیصد':'300','پانصد':'500','هزار':'1000','یک هزار':'1000'};
+ return text.replace(/(^|[\s:])((?:one|two|three|four|five|a)\s+hundred|(?:one|a)\s+thousand|یک\s*صد|صد|دویست|سیصد|پانصد|(?:یک\s+)?هزار)(?=\s*(?:Canadian dollars?|dollars?|CAD\b|دالر|دلار)(?![\p{L}\p{N}]))/giu,(match,lead,amount,offset,whole)=>{
+  const before=whole.slice(0,offset);
+  if(!/(?:\b(?:for|amount(?: is)?|subtotal(?: is)?|tax(?: is)?)|به مبلغ|به قیمت|به ارزش|مبلغ|قیمت|مالیات)\s*:?\s*$/i.test(before))return match;
+  return lead+amounts[amount.toLowerCase().replace(/\s+/g,' ')];
+ }).replace(/\bCanadian dollars?\b/gi,'CAD');
+}
+function parseInstruction(raw){
+ const clean=normalizeSpokenAmounts(latinDigits(raw.trim())), out={state:'Draft'};
+ if(!clean)return out;
+ if(clean.startsWith('{'))return fromChat(clean,view);
+ if(/\b(?:quote|quotation|estimate)\b|کوتیشن|کوتِیشن|کویت|پیش[‌ -]?فاکتور|پیش[‌ -]?حساب/.test(clean.toLowerCase()))out.kind='Quote';
+ else if(/\binvoice\b|فاکتور|فکتور|انوایس|اینوایس|انویس|انوائس/.test(clean.toLowerCase()))out.kind='Invoice';
+ for(const line of clean.split(/\r?\n|[;؛]/)){
+  const m=line.match(/^\s*([^:：]+)[:：]\s*(.+?)\s*$/);if(!m)continue;
+  const k=labels[m[1].trim().toLowerCase()]; if(!k)continue;
+  let v=m[2].trim();
+  if(['base','tax'].includes(k))v=v.replace(/^(?:CAD\s*\$?|\$)\s*/i,'').replace(/\s*(?:CAD|دالر|دلار)$/i,'');
+  if(k==='kind')v=/^(?:quote|پیش[‌ -]?فاکتور)$/i.test(v)?'Quote':/^(?:invoice|فاکتور|انوایس)$/i.test(v)?'Invoice':'';
+  if(k==='issued'||k==='due')v=parseDate(v);
+  if(k==='tax'&&v==='zero')v='0';
+  if(v)out[k]=v;
+ }
+ const simple=clean.match(/^\s*(?:create\s+(?:an?\s+)?|draft\s+(?:an?\s+)?)?(invoice|quote) for ([^;\n]+?) from ([^;\n]+?) for (?:CAD\s*\$?|\$)\s*(\d{1,8}(?:\.\d{1,2})?)(?=\s|$|[;])/i);
+ if(simple){out.person??=simple[2].trim();out.group??=simple[3].trim();out.base??=simple[4];}
+ const dari=clean.match(/^\s*(?:یک\s+)?(پیش[‌ -]?فاکتور|فاکتور|انوایس)\s+برای\s+([^؛;\n]+?)\s+از\s+(?:شرکت\s+)?([^؛;\n]+?)\s+(?:به مبلغ|به قیمت|به ارزش)\s+(\d{1,8}(?:\.\d{1,2})?)\s*(?:دالر|دلار|CAD)/i);
+ if(dari){out.person??=dari[2].trim();out.group??=dari[3].trim();out.base??=dari[4];}
+ const spoken=clean.replace(/([.?!،؛])\s+/g,'; ').replace(/\n/g,'; ');
+ const take=(re,k)=>{const m=spoken.match(re);if(m?.[1]&&!out[k])out[k]=m[1].trim().replace(/[.?!]+$/,'');};
+ const named=spoken.match(/(?:invoice|quote|quotation|estimate)\s+(?:number\s+([\w-]+)\s+)?for\s+([^;]+?)(?=\s+from\s+|\s+(?:of|for)\s+(?:CAD|\$|\d)|;|$)/i);
+ if(named){out.title??=named[1];out.person??=named[2].trim().replace(/[.?!]+$/,'');}
+ take(/(?:فاکتور|انوایس|کوتیشن|کویت)\s+(?:برای|به نام)\s+([^;]+?)(?=\s+از\s+|\s+به\s+(?:مبلغ|قیمت|ارزش)|;|$)/,'person');
+ take(/(?:\bfrom\s+|از\s+(?:شرکت\s+)?)([^;]+?)(?=\s+for\s+(?:CAD|\$|\d)|\s+به\s+(?:مبلغ|قیمت|ارزش)|;|$)/i,'group');
+ take(/(?:\breference(?: number)?|\b(?:invoice|quote) number|شماره(?: فاکتور)?)\s*:?\s+([A-Za-z0-9_-]+)(?=\s|[.;]|$)/i,'title');
+ take(/(?:\b(?:amount|subtotal)(?: is)?\s*:?\s+|(?:\bfor|به مبلغ|به قیمت|به ارزش)\s+)(?:CAD\s*\$?|\$)?\s*(\d{1,8}(?:\.\d{1,2})?)(?=\s*(?:CAD\b|dollars?\b|دالر|دلار|;|$))/i,'base');
+ take(/(?:\btax(?: is)?|مالیات)\s*:?\s*(?:CAD\s*\$?|\$)?\s*(\d{1,8}(?:\.\d{1,2})?)(?!\d|[.,]\d|\s*(?:%|percent|فیصد|درصد))/i,'tax');
+ if(!out.tax&&/(?:^|[;\s])(?:tax (?:is )?zero|مالیات صفر)(?=$|[\s.;])/i.test(spoken))out.tax='0';
+ take(/(?:\bdetails|\bitems?|\bdescription|شرح|جزئیات)\s*:?\s+([^;]+)/i,'notes');
+ take(/(?:\bemail|ایمیل)\s*:?\s+([^\s;]+)/i,'email');
+ for(const [field,re] of [['issued',/(?:\bissued(?: on)?|\bissue date|\bdated|تاریخ صدور|تاریخ)\s*:?\s+([^;]+)/i],['due',/(?:\bdue(?: date| on)?|\bexpir(?:y|es(?: on)?)|مهلت|تاریخ پرداخت)\s*:?\s+([^;]+)/i]]){
+  if(!out[field]){const m=spoken.match(re);if(m){const candidate=m[1].trim().replace(/[.?!]+$/,'').split(/\s+(?:due|expires|tax|details|description|مهلت|مالیات|شرح)\b/i)[0];const d=parseDate(candidate);if(d)out[field]=d;}}
+ }
+ const pieces=clean.replace(/([.?!،])\s+/g,'; ').split(/\r?\n|[;؛]/);
+ const joined=pieces.join('; ');
+ const stopLabel=String.raw`(?:\s+(?:from|for the amount|issued|dated|due|expires|subtotal|tax|details|item|description)\b|\s+(?:از\s+شرکت|به\s+مبلغ|به\s+قیمت|به\s+ارزش|تاریخ(?:\s+صدور)?|مهلت|شرح|توضیحات|مالیات)(?=\s|:|$)|[;]|$)`;
+ const readSpan=(k,head,tail=stopLabel)=>{
+  if(out[k])return;
+  const m=joined.match(new RegExp(head+'\\s*:?\\s+([^;]+?)'+'(?='+tail+')','iu'));
+  if(m&&m[1].trim())out[k]=m[1].trim().replace(/[.?!]+$/,'');
+ };
+ readSpan('person',String.raw`(?:\b(?:customer(?: name)?|bill(?:ed)? to|quote for|invoice for)|نام\s+مشتری|مشتری|به\s+نام|(?:فاکتور|فکتور|انوایس|اینوایس|انویس|انوائس|کوتیشن|کویت)\s+برای)`);
+ readSpan('person',String.raw`(?:^|;)\s*برای`,String.raw`(?:\s+(?:از\s+(?:شرکت|طرف|طرفِ)|یک\s+(?:فاکتور|انوایس|اینوایس|کوتیشن)|به\s+مبلغ)|[;]|$)`);
+ readSpan('group',String.raw`(?:\b(?:seller(?: name)?|issuer|from the company|company name)|نام\s+شرکت|از\s+شرکت|از\s+طرف(?:\s+شرکت)?|فروشنده)`,String.raw`(?:\s+(?:for|issued|dated|due|expires|tax|details)\b|\s+(?:یک\s+(?:فاکتور|فکتور|انوایس|اینوایس|کوتیشن)|به\s+مبلغ|به\s+قیمت|تاریخ|مالیات|شرح)(?=\s|:|$)|[;]|$)`);
+ readSpan('notes',String.raw`(?:\b(?:details|description|item)\b|شرح|توضیحات|برای\s+فروش|بابت)`);
+ if(!out.base){
+  const m=joined.match(/(?:\b(?:for the amount of|subtotal(?: is)?|amount(?: is)?)|به\s+مبلغ|به\s+قیمت|مبلغ(?:ش)?|قیمت(?:ش)?)\s*:?\s*(?:CAD\s*\$?|\$)?\s*(\d{1,8}(?:\.\d{1,2})?)(?![\d.]|\s*%)/iu);
+  if(m)out.base=m[1];
+ }
+ if(!out.issued){
+  const m=joined.match(/(?:\b(?:issued on|dated|issue date)\s*:?\s*|تاریخ(?: صدور)?\s*:?\s*)(\d{4}-\d\d-\d\d|امروز|فردا|دیروز|today|tomorrow|yesterday)(?=$|[\s;.!])/iu);
+  if(m)out.issued=parseDate(m[1]);
+ }
+ for(const k of ['person','group']){
+  if(out[k])out[k]=out[k].replace(/\s+(?:یک\s+(?:فاکتور|فکتور|انوایس|اینوایس|کوتیشن)|به\s+مبلغ|تاریخ(?:\s+صدور)?|بابت)(?=\s|$).*$/iu,'').trim();
+ }
+
+ // Dictation often arrives as a single mixed English/Dari sentence.
+ const speech=clean.normalize('NFKC').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[‌\u200f\u200e]/g,' ').replace(/٫/g,'.');
+ const doc=String.raw`(?:invoice|quote|فاکتور|فکتور|این[ ]?وایس|ان[ ]?وایس|انویس|انوائس|کوتیشن|کویت)`;
+ const amountWords={'صد':'100','یک صد':'100','یکصد':'100','دویست':'200','سیصد':'300','چهارصد':'400','پانصد':'500','هزار':'1000','یک هزار':'1000','one hundred':'100','a hundred':'100','two hundred':'200'};
+ if(!out.base){
+   const m=speech.match(/(?:^|[\s،,:؛;])((?:\d{1,8}(?:\.\d{1,2})?)|(?:one|two|a)\s+hundred|یک\s*صد|صد|دویست|سیصد|چهارصد|پانصد|(?:یک\s+)?هزار)\s*(?:CAD\b|dollars?\b|دالر|دلار)(?![\p{L}\p{N}])/giu);
+   const amounts=(m??[]).filter(token=>{
+     const offset=speech.indexOf(token);
+     // Do not use an explicit tax or payment as the subtotal, or pick an amount from a range.
+     const context=speech.slice(Math.max(0,offset-50),offset).split(/[؛;،,]/).at(-1);
+     return !/(?:tax(?:\s+is)?|مالیات|پرداخت(?:\s+شده)?|deposit|payment|تا|between|to)\s*[:\s]*$/iu.test(context) &&
+       !/(?:[-–]|\d+\s+تا)\s*$/u.test(context);
+   });
+   if(amounts.length===1){
+    const v=amounts[0].trim().replace(/^[،,:؛;]\s*/,'').replace(/\s*(?:CAD|dollars?|دالر|دلار)$/iu,'').trim().toLowerCase().replace(/\s+/g,' ');
+    out.base=amountWords[v]??v;
+   }
+ }
+ if(!out.title){
+   const m=speech.match(new RegExp(doc+String.raw`\s*(?:نمبر|نامبر|شماره|number|no\.?)\s*(?:(?:اش|is)\s*)?[:：#]?\s*([\p{L}0-9_-]{1,40})`,'iu'))||
+     speech.match(new RegExp(String.raw`(?:شماره|نمبر)\s*(?:\s+`+doc+String.raw`)?\s*[:：#]?\s*([\p{L}0-9_-]{1,40})`,'iu'));
+   if(m&&/\d/.test(m[1]))out.title=m[1];
+ }
+ const mth={جنوری:1,ژانویه:1,فبروری:2,فوریه:2,مارچ:3,مارس:3,اپریل:4,آوریل:4,می:5,مه:5,جون:6,ژوئن:6,جولای:7,ژوئیه:7,اگست:8,اوت:8,سپتمبر:9,سپتامبر:9,اکتوبر:10,نوامبر:11,نومبر:11,دسامبر:12,دسمبر:12};
+ const literal=String.raw`(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[\p{L}]+\s+\d{4}|(?:[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})|امروز|دیروز|فردا|today|yesterday|tomorrow)`;
+ for(const [k,head] of [['issued',String.raw`(?:تاریخ\s+صدور|تاریخ(?!(?:\s+پرداخت|\s+سررسید))|issue date|issued(?: on)?|dated)`],['due',String.raw`(?:تاریخ\s+(?:پرداخت|سررسید)|مهلت|due(?: date| on)?|expires(?: on)?)`]]){
+  if(out[k])continue;const match=speech.match(new RegExp(head+String.raw`\s*(?:(?:ش|is)\s*)?[:：]?\s*`+literal+String.raw`(?=$|[\s،,؛;.!?])`,'iu'));
+  if(!match)continue;const d=match[1].match(/^(\d{1,2})\s+([\p{L}]+)\s+(\d{4})$/u);
+  const month=d&&mth[d[2]];
+  const value=month?d[3]+'-'+String(month).padStart(2,'0')+'-'+d[1].padStart(2,'0'):match[1];
+  const parsed=parseDate(value);if(parsed)out[k]=parsed;
+ }
+ if(!out.person&&out.kind){
+  const p=speech.match(new RegExp(String.raw`(?:^|\s)برای\s+([^؛;،,]+?)\s+(?:یک\s+)?`+doc+String.raw`(?=\s|$)`,'iu'));
+  if(p)out.person=p[1].trim();
+ }
+ if(out.person)out.person=out.person.replace(/\s+for the amount of\b.*$/iu,'').trim();
+ if(out.email&&!validEmail(out.email))delete out.email;
+ return out;
+}
+let db=[], storageOK=true, editing=null;
+try{const x=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(x))throw Error();db=x;}catch{storageOK=false;}
+function say(s){$('status').textContent=s}
+function el(t,s,c){let a=document.createElement(t);if(s)a.textContent=s;if(c)a.className=c;return a}
+function saveRows(rows){if(!storageOK)throw Error('Browser storage is unavailable. Nothing was saved.');localStorage.setItem(key,JSON.stringify(rows));db=rows;}
+function isBill(x){return x&&x.section===view}
+function fold(value){return String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();}
+function splitReference(raw){
+ const text=latinDigits(String(raw??'').trim()), m=text.match(/[0-9]+$/);
+ if(!m||m[0].length>12||text.length>140||/[\x00-\x1f\x7f]/.test(text))return null;
+ return {prefix:text.slice(0,m.index),width:m[0].length,number:Number(m[0])};
+}
+function seriesId(company,kind){return JSON.stringify([fold(company),kind]);}
+function readSeries(){
+ const rows=JSON.parse(localStorage.getItem(seriesKey)||'[]');
+ if(!Array.isArray(rows)||rows.some(x=>!Array.isArray(x)||x.length!==2||typeof x[0]!=='string'||!splitReference(x[1])))throw Error('Numbering settings could not be read.');
+ return new Map(rows);
+}
+function refreshRows(){
+ if(!storageOK)throw Error('Browser storage is unavailable. Nothing was saved.');
+ const latest=JSON.parse(localStorage.getItem(key)||'[]');
+ if(!Array.isArray(latest))throw Error('Existing records could not be read. Nothing was saved.');
+ db=latest;
+}
+function withBillingLock(work){
+ return typeof navigator.locks?.request==='function'?navigator.locks.request('social-desk-billing-save-v1',work):work();
+}
+function nextReference(values, rows, series){
+ const savedSeed=series.get(seriesId(values.group,values.kind));
+ const dateYear=values.issued?.slice(0,4)||dayKey(new Date()).slice(0,4);
+ const stem=(values.kind==='Invoice'?'INV-':'QT-')+dateYear+'-';
+ const seed=savedSeed?splitReference(savedSeed):{prefix:stem,width:4,number:0};
+ if(!seed)throw Error('Numbering settings could not be read.');
+ const companyRows=rows.filter(r=>isBill(r)&&fold(r.group)===fold(values.group));
+ let max=seed.number, width=seed.width;
+ for(const r of companyRows){
+  if(r.kind!==values.kind)continue;
+  const n=splitReference(r.title);
+  if(n&&fold(n.prefix)===fold(seed.prefix)){max=Math.max(max,n.number);width=Math.max(width,n.width);}
+ }
+ const used=new Set(companyRows.map(r=>fold(r.title)));
+ let ref;
+ do{
+  max++;
+  if(max>999999999999)throw Error('This sequence is full. Enter a reference manually.');
+  ref=seed.prefix+String(max).padStart(width,'0');
+  if(ref.length>140)throw Error('This sequence is too long. Enter a reference manually.');
+ }while(used.has(fold(ref)));
+ return ref;
+}
+function sequenceDraft(){
+ const f=$('form').elements, group=f.group.value.trim(),kind=f.kind.value;
+ if(!group)throw Error('Enter a seller in the form first.');
+ if(group.length>140||!['Invoice','Quote'].includes(kind))throw Error('Enter a valid seller and document type first.');
+ return {group,kind,issued:f.issued.value};
+}
+function numberingInfo(){
+ const controls=$('numberingControls'), info=$('numberingInfo');
+ try{
+  const data=sequenceDraft(), series=readSeries(), id=seriesId(data.group,data.kind);
+  $('numberingTarget').textContent=data.group+' · '+data.kind;
+  controls.hidden=series.has(id);
+  info.textContent=(series.has(id)?'Company sequence is set. ':'')+'Next automatic reference: '+nextReference(data,db,series)+' (assigned on save).';
+ }catch(e){controls.hidden=true;$('numberingTarget').textContent='';info.textContent=e.message;}
+}
+$('saveSeries').onclick=async()=>{try{
+ const data=sequenceDraft(), entered=latinDigits($('lastRef').value.trim()), id=seriesId(data.group,data.kind);
+ if(!splitReference(entered))throw Error('Enter a reference that ends in 1 to 12 digits, such as MAP-0042.');
+ const next=await withBillingLock(()=>{
+  refreshRows();const series=readSeries();
+  if(series.has(id))throw Error('This seller and document type already have a saved sequence.');
+  series.set(id,entered);
+  const check=nextReference(data,db,series);
+  localStorage.setItem(seriesKey,JSON.stringify([...series]));
+  return check;
+ });
+ $('lastRef').value='';$('numberingStatus').textContent='Sequence saved. Next: '+next+'.';numberingInfo();
+}catch(e){$('numberingStatus').textContent=e.message;}};
+
+function setRecord(r={}){
+ document.body?.classList.remove('review-mode');
+ $('sourceNote').hidden=true;$('sourceInstruction').textContent='';
+ for(const f of $('form').querySelectorAll('[name]')){
+  f.disabled=Boolean(r.deliveryDate);
+  if(f.name==='title'||f.name==='group')f.readOnly=Boolean(r.id);
+  if(f.name==='kind'&&r.id)f.disabled=true;
+ }
+ $('numberingStatus').textContent='';$('lastRef').value='';
+ $('form').querySelector('[type=submit]').disabled=Boolean(r.deliveryDate);
+ editing=r.id??null;$('formTitle').textContent=editing?'Review '+r.kind.toLowerCase():'New draft';
+ for(const f of $('form').querySelectorAll('[name]'))f.value=r[f.name]??(f.tagName==='SELECT'?f.options[0].value:'');
+ $('delivery').hidden=!editing;$('delivery').open=false;
+ $('deliveryDate').value=r.deliveryDate??'';$('recipient').value=r.deliveryRecipient??'';
+ updateTotal();highlightMissing();numberingInfo();
+}
+function updateTotal(){try{const a=$('form').elements;$('total').textContent='Total: '+money.format((cents(a.base.value.trim())+cents(a.tax.value.trim()))/100);}catch{$('total').textContent='Total: enter a subtotal and confirmed tax amount.';}}
+function render(){
+ const query=$('query').value.trim().toLowerCase(), company=$('company').value.trim().toLowerCase(), day=$('day').value;
+ const date=day==='all'?null:day==='exact'?$('onDate').value:filterDay(Number(day));
+ $('onLabel').hidden=day!=='exact';
+ const found=db.filter(isBill).filter(r=>(date===null||r.createdDay===date)&&[r.title,r.person].some(x=>String(x).toLowerCase().includes(query))&&String(r.group).toLowerCase().includes(company)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+ $('list').replaceChildren(...found.map(r=>{let b=el('button',r.kind+' '+r.title,'row');b.type='button';b.append(el('small',[r.person,r.group,r.createdDay,r.deliveryDate?'Delivery recorded '+r.deliveryDate:r.state].join(' · ')));b.onclick=()=>{setRecord(r);say('Review the saved details.');};return b;}));
+ if(!found.length)$('list').append(el('p','No documents match these filters.','muted'));
+}
+function updatePendingComposer(){
+ const needsCreate=Boolean($('instruction').value.trim()&&$('instruction').value.trim()!==lastPrepared);
+ $('pendingComposer').hidden=!needsCreate;
+ $('createFromDashboard').disabled=Boolean(recognition);
+}
+function route(){const d=location.hash==='#dashboard';updatePendingComposer();if(d&&recognition)stopVoice(true);$('chatView').hidden=d;$('dashboardView').hidden=!d;$('chatTab').setAttribute('aria-current',d?'false':'page');$('dashboardTab').setAttribute('aria-current',d?'page':'false');if(d)render();}
+$('fields').replaceChildren(...specs.billing.fields.map(([name,label,type,optional])=>{
+ const l=el('label',label,type==='textarea'?'wide':null);
+ l.append(el('span',name==='title'?'Automatic / manual':optional?'Optional':'Required',optional?'field-tag':'field-tag required'));
+ const f=el(Array.isArray(type)?'select':type==='textarea'?'textarea':'input');f.name=name;f.required=!optional;
+ if(Array.isArray(type))type.forEach(v=>{const o=el('option',v);o.value=v;f.append(o);});
+ else if(type==='date'||type==='email')f.type=type;else if(type==='money'){f.inputMode='decimal';f.placeholder='0.00';}
+ if(name==='title')f.placeholder='Assigned when you save';
+ if(type==='textarea'){f.rows=5;f.maxLength=12000;}else if(f.tagName==='INPUT'&&type!=='date')f.maxLength=140;
+ const help=el('span','Missing required information','field-help');help.id='missing-'+name;help.hidden=true;f.setAttribute('aria-describedby',help.id);
+ l.append(f,help);return l;
+}));
+function highlightMissing(){
+ for(const f of $('form').querySelectorAll('[name]')){
+  const missing=f.required&&!f.disabled&&!f.value.trim();
+  f.parentElement.classList.toggle('field-missing',missing);
+  const help=f.parentElement.querySelector('.field-help');help.hidden=!missing;
+  if(missing)f.setAttribute('aria-invalid','true');else f.removeAttribute('aria-invalid');
+ }
+}
+function showDraft(r, source){
+ setRecord(r);lastPrepared=source;document.body?.classList.add('review-mode');
+ location.hash='dashboard';route();
+ $('formTitle').textContent='Review '+r.kind.toLowerCase()+' draft';
+ $('sourceNote').hidden=!source;$('sourceInstruction').textContent=source||'';
+ const blank=specs.billing.fields.filter(([k,, ,optional])=>!optional&&!r[k]).map(([,label])=>label);
+ say(blank.length?'Draft opened. Complete the yellow fields, then select Save draft. Nothing sent.':'Draft opened. Check the details, then select Save draft to add it to history.');
+ $('formTitle').tabIndex=-1;$('formTitle').focus();
+}
+function prepareInstruction(){
+ const p=$('instruction').value.trim();
+ if(!p)throw Error('Type or dictate an instruction first.');
+ if(recognition)throw Error('Tap End before creating the draft.');
+ const draft=parseInstruction(p);
+ if(!draft.kind)draft.kind=$('defaultDoc').value==='Quote'?'Quote':'Invoice';
+ showDraft(draft,p);
+}
+$('instructionForm').onsubmit=e=>{e.preventDefault();try{prepareInstruction();}catch(err){$('chatStatus').textContent=err.message;}};
+$('createFromDashboard').onclick=()=>{try{prepareInstruction();}catch(err){$('pendingCopy').textContent=err.message;}};
+$('instruction').addEventListener('input',updatePendingComposer);
+let meterSession=null, stopTimer=null, finishing=false;
+function cleanMeter(){
+ const active=meterSession;meterSession=null;
+ if(active){
+  if(active.frame!=null)window.cancelAnimationFrame(active.frame);
+  active.stream?.getTracks().forEach(track=>track.stop());
+  if(active.context&&active.context.state!=='closed')active.context.close().catch(()=>{});
+ }
+ $('meter').hidden=true;$('meterFill').style.transform='scaleX(0)';
+}
+async function startMeter(service){
+ const Audio=window.AudioContext||window.webkitAudioContext;
+ if(!Audio||!navigator.mediaDevices?.getUserMedia||!window.requestAnimationFrame){$('meterLabel').textContent='Level unavailable';return;}
+ const active={};meterSession=active;
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+  if(meterSession!==active||recognition!==service||finishing){stream.getTracks().forEach(t=>t.stop());return;}
+  active.stream=stream;
+  const audio=active.context=new Audio();
+  const analyser=audio.createAnalyser();analyser.fftSize=512;audio.createMediaStreamSource(stream).connect(analyser);
+  await audio.resume();
+  if(meterSession!==active||recognition!==service||finishing)return;
+  $('meter').hidden=false;$('meterLabel').textContent='Mic level';const data=new Float32Array(analyser.fftSize);
+  const draw=()=>{
+   if(meterSession!==active)return;
+   analyser.getFloatTimeDomainData(data);const rms=Math.sqrt(data.reduce((sum,n)=>sum+n*n,0)/data.length);
+   const level=Math.min(1,Math.max(0,(rms-.005)*7));$('meterFill').style.transform='scaleX('+level.toFixed(3)+')';
+   active.frame=window.requestAnimationFrame(draw);
+  };draw();
+ }catch{if(meterSession===active){cleanMeter();$('meterLabel').textContent='Level unavailable';}}
+}
+function stopVoice(cancel=false){
+ const active=recognition;if(!active)return;
+ if(finishing&&!cancel)return;
+ suppress=cancel;finishing=true;cleanMeter();$('recordingLabel').textContent='Stopping…';$('endVoice').disabled=true;
+ clearTimeout(stopTimer);
+ stopTimer=setTimeout(()=>{if(recognition!==active)return;try{active.abort();}catch{}if(recognition===active)active.onend();},3500);
+ try{if(cancel)active.abort();else active.stop();}
+ catch{try{active.abort();}catch{}if(recognition===active)active.onend();}
+}
+$('endVoice').onclick=()=>stopVoice();
+window.addEventListener('pagehide',()=>stopVoice(true));
+$('mic').onclick=()=>{
+ const b=$('mic'), status=$('chatStatus'), field=$('instruction');
+ if(recognition)return;
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Speech){status.textContent='This browser does not support this microphone. Type or use your keyboard’s dictation.';return;}
+ let service;try{service=new Speech();}catch{status.textContent='The microphone could not start. Type or use keyboard dictation.';return;}
+ const prefix=field.value.trim(), lang=$('speechLanguage');
+ recognition=service;suppress=false;finishing=false;let finalWords='',pending='',failed=false;
+ service.lang=lang.value;service.continuous=true;service.interimResults=true;
+ const toggle=active=>{b.setAttribute('aria-pressed',String(active));b.disabled=active;lang.disabled=active;$('review').disabled=active;field.readOnly=active;$('voiceRow').hidden=!active;$('endVoice').disabled=false;};
+ const write=value=>{field.value=[prefix,value.trim()].filter(Boolean).join('\n').slice(0,16000);updatePendingComposer();};
+ service.onstart=()=>{if(recognition!==service||finishing)return;$('recordingLabel').textContent='Recording';status.textContent='Speak now. Select End when you finish.';void startMeter(service);};
+ service.onresult=e=>{if(recognition!==service||suppress)return;pending='';finalWords='';for(const result of Array.from(e.results)){if(result.isFinal)finalWords+=result[0].transcript+' ';else pending+=result[0].transcript+' ';}write(finalWords+pending);};
+ service.onerror=e=>{if(recognition!==service)return;failed=true;cleanMeter();$('recordingLabel').textContent='Recording stopped';if(!suppress)status.textContent=e.error==='language-not-supported'?'Voice language not supported. Try Persian or use keyboard dictation.':e.error==='not-allowed'||e.error==='service-not-allowed'?'Microphone permission was not granted. Allow it for this site or type.':'Voice recognition stopped. Check the transcript or type to continue.';};
+ service.onend=()=>{
+  if(recognition!==service)return;
+  clearTimeout(stopTimer);stopTimer=null;recognition=null;finishing=false;cleanMeter();toggle(false);updatePendingComposer();
+  if(suppress){write(finalWords);return;}
+  write(finalWords+pending);
+  if(failed)return;
+  if(!finalWords.trim()&&!pending.trim())status.textContent='No speech recognized. Try again or type.';
+  else if(pending.trim())status.textContent='Recording ended. Check the partial transcript before selecting Create draft.';
+  else status.textContent='Recording ended. Edit the text if needed, then select Create draft.';
+ };
+ try{toggle(true);$('recordingLabel').textContent='Waiting for mic…';$('meterLabel').textContent='Mic level';status.textContent='Waiting for microphone permission…';service.start();}
+ catch{recognition=null;cleanMeter();toggle(false);status.textContent='The microphone could not start. Type or use keyboard dictation.';}
+};
+function formRecord(){
+ const f=$('form'), fields=Object.fromEntries(new FormData(f));
+ if(editing&&f.elements.kind.disabled)fields.kind=f.elements.kind.value;
+ return normal({...fields,state:'Draft'},view);
+}
+let savingBill=false;
+$('form').onsubmit=async e=>{e.preventDefault();if(savingBill)return;savingBill=true;try{
+ const values=formRecord(), selected=editing;
+ const newRecord=await withBillingLock(()=>{
+  refreshRows();const old=db.filter(isBill).find(r=>r.id===selected);
+  if(selected&&!old)throw Error('This saved record could not be found. Reopen the dashboard before continuing.');
+  if(old?.deliveryDate)throw Error('A delivered record is locked. Choose New draft and use a new reference for a revision.');
+  if(old){values.title=old.title;values.group=old.group;values.kind=old.kind;}
+  else if(!values.title)values.title=nextReference(values,db,readSeries());
+  if(db.filter(isBill).some(r=>r.id!==selected&&fold(r.group)===fold(values.group)&&fold(r.title)===fold(values.title)))throw Error('A record with this reference already exists for this company.');
+  const now=new Date(), meta=old?{id:old.id,createdAt:old.createdAt,createdDay:old.createdDay}:{id:globalThis.crypto?.randomUUID?.()??now.getTime()+'-'+Math.random().toString(36),createdAt:now.toISOString(),createdDay:dayKey(now)};
+  const record={...meta,section:view,...values};saveRows([...db.filter(r=>!(isBill(r)&&r.id===record.id)),record]);return record;
+ });
+ if(editing===selected)setRecord(newRecord);
+ render();say('Draft '+newRecord.title+' saved. Nothing sent.');
+}catch(e){say(e.message);}finally{savingBill=false;}};
+$('clear').onclick=()=>{setRecord();lastPrepared='';updatePendingComposer();say('Ready for a new draft.');};
+$('log').onclick=async()=>{try{
+ const id=editing, date=$('deliveryDate').value, recipient=$('recipient').value.trim();
+ if(!id||!date||date>dayKey(new Date())||!recipient)throw Error('Enter the actual date and recipient before recording delivery.');
+ const r=await withBillingLock(()=>{
+  refreshRows();const old=db.find(x=>isBill(x)&&x.id===id);
+  if(!old)throw Error('The saved draft could not be found.');
+  const record={...old,deliveryDate:date,deliveryRecipient:recipient};
+  saveRows(db.map(x=>isBill(x)&&x.id===id?record:x));return record;
+ });
+ if(editing===id)setRecord(r);render();say('Delivery recorded locally. No email was sent or verified by Social Desk.');
+}catch(e){say(e.message);}};
+function reviewedRecord(){
+ const saved=db.filter(isBill).find(x=>x.id===editing);
+ return saved?.deliveryDate?saved:formRecord();
+}
+function summaryText(r){
+ return [r.kind+' '+r.title,'Seller: '+r.group,'Customer: '+r.person,r.issued?'Issued: '+r.issued:'',(r.kind==='Quote'?'Expires: ':'Due: ')+r.due,'',r.notes,'','Subtotal: '+money.format(cents(r.base)/100),'Tax: '+money.format(cents(r.tax)/100),'Total: '+money.format((cents(r.base)+cents(r.tax))/100)].filter(v=>v!=='').join('\n');
+}
+$('emailDraft').onclick=()=>{try{
+ const r=reviewedRecord(), saved=db.filter(isBill).find(x=>x.id===editing);
+ if(!r.email)throw Error('Enter and save the customer email before opening a draft.');
+ if(!saved||(!saved.deliveryDate&&specs.billing.fields.some(([k])=>(r[k]??'')!==(saved[k]??''))))throw Error('Save the reviewed changes before opening an email draft.');
+ const body='Hello '+r.person+',\n\nHere is your '+r.kind.toLowerCase()+':\n\n'+summaryText(r)+'\n\nThank you,\n'+r.group;
+ const uri='mailto:'+encodeURIComponent(r.email)+'?subject='+encodeURIComponent(r.kind+' '+r.title+' from '+r.group)+'&body='+encodeURIComponent(body);
+ if(uri.length>1800)throw Error('This is too long for an email draft link. Save the PDF and attach it in your email app.');
+ say('Opening your email app. Review the message, attach your saved PDF if needed, then send there. Social Desk has not sent it.');
+ location.href=uri;
+}catch(e){say(e.message);}};
+$('print').onclick=()=>{try{
+ const saved=db.filter(isBill).find(x=>x.id===editing);
+ const r=saved?.deliveryDate?saved:formRecord(), box=$('printable');
+ if(!r.title)throw Error('Save the draft first to assign its automatic reference.');
+ box.replaceChildren(el('h1',r.kind+' · '+r.title),el('p',r.deliveryDate?'Copy of locally recorded document':'Draft / not sent'),el('p','Seller: '+r.group),el('p','Customer: '+r.person),...(r.issued?[el('p','Issued: '+r.issued)]:[]),el('p',(r.kind==='Quote'?'Expires: ':'Due: ')+r.due),el('pre',r.notes),el('p','Subtotal: '+money.format(cents(r.base)/100)),el('p','Tax: '+money.format(cents(r.tax)/100)),el('h2','Total: '+money.format((cents(r.base)+cents(r.tax))/100)));window.print();
+}catch(e){say(e.message);}};
+for(const id of ['query','company','day','onDate'])$(id).addEventListener('input',render);
+$('form').addEventListener('input',()=>{updateTotal();highlightMissing();numberingInfo();});window.addEventListener('storage',e=>{if(e.key===key||e.key===seriesKey||e.key===null){try{refreshRows();if(! $('dashboardView').hidden){render();numberingInfo();}}catch(e){say(e.message);}}});window.addEventListener('hashchange',route);setRecord();route();
+</script><script>(()=>{'use strict';
+const by=id=>document.getElementById(id);
+const storeKey='social-desk-dashboard-v1';
+const configs={
+ team:{name:'Team Work Center',subtitle:'Create assignments and follow progress by company, project and assignee.',history:'Assignments',singular:'assignment',fields:[['title','Assignment'],['person','Assignee'],['company','Company','text',false],['group','Project'],['due','Due date','date'],['notes','Instructions or update','textarea']],states:['Draft','In progress','Completed','Cancelled'],sample:{title:'Review the launch checklist',person:'Ahmad (sample)',company:'Example Company',group:'Spring launch',notes:'Share a short update after reviewing. Fictional example.'}},
+ website:{name:'Website Content Management',subtitle:'Keep website content drafts organized by site and section.',history:'Website drafts',singular:'website draft',fields:[['title','Article title'],['person','Website'],['group','Section'],['notes','Article body','textarea']],states:['Draft','Ready for review','Approved locally'],sample:{title:'Spring opening hours',person:'Sample website',group:'News',notes:'Confirm the hours before publishing. Fictional example.'}}
+};
+let settings=null,current='',editing=null;
+const body=by('opsFields'), form=by('opsForm');
+const banner=v=>{by('opsStatus').textContent=v};
+const setOpt=(v,label=v)=>new Option(label,v);
+const day=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
+function read(){
+ const rows=JSON.parse(localStorage.getItem(storeKey)||'[]');
+ if(!Array.isArray(rows))throw new Error('Saved records could not be read. Nothing has been changed.');
+ return rows;
+}
+function reset(record={}){
+ editing=record.id??null; by('opsFormTitle').textContent=(editing?'Edit ':'New ')+settings.singular;
+ for(const el of form.elements)if(el.name)el.value=record[el.name]??(el.name==='state'?'Draft':'');
+}
+function render(){
+ let records;
+ try{records=read().filter(r=>r?.section===current);}catch{banner('Browser storage is unavailable. No records can be shown or saved.');records=[];}
+ const query=by('opsQuery').value.trim().toLowerCase(), status=by('opsStatusFilter').value, since=by('opsSince').value, until=by('opsUntil').value;
+ by('opsMetrics').replaceChildren(...settings.states.map(s=>{const card=document.createElement('div');card.className='metric';const n=document.createElement('b');n.textContent=records.filter(r=>r.state===s).length;const label=document.createElement('small');label.textContent=s;card.append(n,label);return card;}));
+ const rows=records.filter(r=>(!status||r.state===status)&&(!since||r.createdDay>=since)&&(!until||r.createdDay<=until)&&[r.title,r.person,r.company,r.group].some(v=>String(v??'').toLowerCase().includes(query))).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+ by('opsList').replaceChildren(...rows.map(r=>{const b=document.createElement('button');b.className='row';b.type='button';b.textContent=r.title;b.setAttribute('aria-pressed',String(editing===r.id));const detail=document.createElement('small');detail.textContent=[r.person,r.company,r.group,r.state,r.due?'Due '+r.due:r.createdDay].filter(Boolean).join(' · ');b.append(detail);b.onclick=()=>{reset(r);banner('');render();body.querySelector('input,textarea')?.focus();};return b;}));
+ if(!rows.length){const e=document.createElement('p');e.className='muted';e.textContent='No records match.';by('opsList').append(e);}
+}
+function show(k){
+ if(!configs[k])return;
+ if(current===k){render();return;}
+ current=k;settings=configs[k];by('opsHeading').textContent=settings.name;by('opsSummary').textContent=settings.subtitle;by('opsHistory').textContent=settings.history;
+ for(const id of ['opsQuery','opsSince','opsUntil'])by(id).value='';
+ by('opsStatusFilter').replaceChildren(setOpt('','All statuses'),...settings.states.map(x=>setOpt(x)));
+ body.replaceChildren(...[...settings.fields,['state','Status','select']].map(([key,label,kind='text',required=true])=>{
+ const l=document.createElement('label');l.textContent=label;const f=document.createElement(kind==='textarea'?'textarea':kind==='select'?'select':'input');f.name=key;f.required=required;
+ if(kind==='select')f.replaceChildren(...settings.states.map(x=>setOpt(x)));
+ else if(kind==='textarea'){l.className='wide';f.rows=5;f.maxLength=12000;}
+ else{f.type=kind;if(kind==='text')f.maxLength=160;}
+ l.append(f);return l;}));reset();banner('');render();
+}
+for(const id of ['opsQuery','opsStatusFilter','opsSince','opsUntil'])by(id).addEventListener('input',()=>settings&&render());
+by('opsNew').onclick=()=>{reset();banner('');render();};
+by('opsExample').onclick=()=>{reset({...settings.sample,due:day(),state:'Draft'});banner('Fictional sample loaded. Select Save record to keep it.');};
+form.addEventListener('submit',async e=>{
+ e.preventDefault();if(!settings||!form.reportValidity())return;
+ const data=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,String(v).trim()]));
+ const cfg=settings, section=current, id=editing;
+ for(const [k,label,,required=true] of cfg.fields){if(required&&!data[k]){banner(label+' is required.');return;}}
+ if(!cfg.states.includes(data.state))return;
+ try{
+  const save=()=>{const records=read(), old=records.find(x=>x?.id===id&&x.section===section);
+    const now=new Date(), record={...old,...data,id:old?.id??(globalThis.crypto?.randomUUID?.()??String(now.getTime())+'-'+Math.random().toString(36).slice(2)),section,createdAt:old?.createdAt??now.toISOString(),createdDay:old?.createdDay??day()};
+    localStorage.setItem(storeKey,JSON.stringify([...records.filter(x=>x?.id!==record.id),record]));return record;};
+  const record=typeof navigator.locks?.request==='function'?await navigator.locks.request('social-desk-billing-save-v1',save):save();
+  if(current===section){reset(record);render();banner('Saved in this browser. Nothing sent.');}
+ }catch{banner('Record could not be saved. Check browser storage and try again.');}
+});
+function navigate(){
+ const hash=location.hash;const k=hash.slice(1);const ops=Object.hasOwn(configs,k),home=k==='home', billing=!home&&!ops;
+ by('hubHome').hidden=!home;by('hubOps').hidden=!ops;by('hubBillingViews').hidden=!billing;
+ for(const [id,on] of [['hubBilling',billing],['hubTeam',k==='team'],['hubWebsite',k==='website']])by(id).setAttribute('aria-current',on?'page':'false');
+ if(!billing){by('chatView').hidden=true;by('dashboardView').hidden=true;}
+ if(ops)show(k);
+}
+window.addEventListener('hashchange',navigate);window.addEventListener('storage',e=>{if((e.key===storeKey||e.key===null)&&settings&&!by('hubOps').hidden)render();});navigate();
+})();</script></html>

@@ -1,0 +1,6 @@
+*.db
+*.db-*
+node_modules/
+.env
+.env.*
+__pycache__/

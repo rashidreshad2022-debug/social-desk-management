@@ -1,0 +1,13 @@
+{
+  "name": "social-desk-standalone",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Social Desk Dashboard: standalone customer-owned web app (Phase 1: foundation + Quotes & Invoices).",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && node server.mjs",
+    "test": "node build.mjs && node --test test/*.test.mjs"
+  }
+}

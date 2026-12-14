@@ -1,0 +1,74 @@
+# Social Desk Management
+
+Standalone, customer-owned edition of Social Desk, built and maintained with Claude. It is separate from the original `social-desk` repository (ChatGPT edition), which is not changed from here.
+
+## Social Desk Dashboard — Phase 1
+
+A customer-owned web workspace. Each customer opens a one-time activation link, creates their own account and company, and works in the browser on desktop or phone. They never use the seller's ChatGPT, Gmail, Buffer or GitHub.
+
+**Working now:** login, multiple companies, roles and invitations, and **Quotes & Invoices** (Chat + Dashboard, PDF with logo).
+**Planned:** Team Work Center and Website (Phase 2); Email Desk, Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
+
+## Requirements
+
+- Node.js 22.5 or newer. No npm packages are needed.
+- Python 3.11+ with `reportlab` and `Pillow`. Add `pymupdf` if you want the optional signature fields on PDFs.
+- Nothing else: the PDF renderer is included in `vendor/billing/` (copied from the original Social Desk). `SD_BILLING_DIR` can point elsewhere.
+
+## Run locally (fictional data)
+
+```bash
+cd social-desk-management
+npm test                                  # 12 end-to-end tests
+SD_DB_FILE=./demo.db npm start            # http://127.0.0.1:8080
+SD_DB_FILE=./demo.db node cli.mjs activation --email you@example.com --workspace "Demo"
+```
+
+Open the printed link and choose a password. Then:
+
+1. Fill in **Settings → Company profile**.
+2. Use **Quotes & Invoices → Chat** or **New quote or invoice**.
+
+## Environment variables (names only — never commit values)
+
+| Name | Purpose | Default |
+|---|---|---|
+| `PORT` / `HOST` | Listen address | `8080` / `127.0.0.1` |
+| `SD_DB_FILE` | SQLite database path, on persistent storage | `social-desk.db` |
+| `SD_BASE_URL` | Public HTTPS address, used in invitation links | request host |
+| `SD_SECURE_COOKIES` | Set `1` behind HTTPS | off |
+| `SD_PYTHON` | Python executable | `python3` |
+| `SD_BILLING_DIR` | Path to `billing.py` | repository path |
+
+## Selling to a customer (seller steps)
+
+1. Deploy one instance. A small VPS, Render or Fly.io works. Put it behind HTTPS, set `SD_SECURE_COOKIES=1` and `SD_BASE_URL`, and mount `SD_DB_FILE` on a persistent disk.
+2. Run `node cli.mjs activation --email <customer> --workspace "<their business>"`. Send them the link yourself.
+3. The customer activates the link, adds their company details and logo, and invites their staff from **Settings**.
+4. To pause access, run `node cli.mjs licence --email <customer> --status suspended [--expires YYYY-MM-DD]`. The data is kept, and the owner can still export it. Use `--status active` to restore access.
+5. Want a separate copy per customer instead? Deploy a fresh instance with its own database. Never copy another customer's database.
+
+## Operations
+
+- **Health check:** `GET /healthz`.
+- **Backup:** run `sqlite3 "$SD_DB_FILE" ".backup backup-$(date +%F).db"` daily. Keep copies off the server. Test a restore by pointing `SD_DB_FILE` at a copy.
+- **Rollback:** stop the app, restore the last backup, and deploy the previous git tag. The schema is created with `IF NOT EXISTS`, and `schema_version` records the version.
+- **Logs:** only unexpected errors are printed. Passwords, tokens and PDFs are never logged.
+
+## Independent-account checklist (before the first sale)
+
+- [ ] On a staging deploy, activate with an email you do not use for the seller account.
+- [ ] Create a quote on a Mac browser. Sign out. Open the same quote on an iPhone browser.
+- [ ] Issue an invoice and open the PDF on both devices. Check that the logo, totals and number are correct.
+- [ ] Add a second company and confirm that its numbering starts at 0001.
+- [ ] Invite a viewer. Check that they can read but not edit, and cannot open the other company's links.
+- [ ] Revoke an unused invitation and confirm the link stops working.
+- [ ] Suspend the licence and confirm the app is blocked while export still works. Then reactivate.
+- [ ] Back up the database, restore the copy and confirm the records are all there.
+
+## Security notes
+
+- Data is kept per company on the server. Each server query is checked against the user's company membership. A record from another company returns 404.
+- Passwords are hashed with scrypt. Sessions last 12 hours and use HttpOnly + SameSite=Strict cookies. Every change needs a CSRF token. After 5 failed sign-ins, the account is locked for 5 minutes.
+- Nothing is sent or published by this phase. Invitation links are displayed for you to share yourself.
+- This phase does not claim legal e-signing, payment collection, tax advice or Canadian data residency.
