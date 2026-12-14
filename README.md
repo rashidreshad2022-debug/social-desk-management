@@ -14,17 +14,29 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 |---|---|---|
 | Quotes & Invoices | Chat + Dashboard, PDF with logo, numbering, payments | — |
 | Team Work Center | Quick Assign, employee tasks, approve/return, files, weekly report | — |
-| Website Content Management | WordPress connect, section allow-list, drafts, approval, send | test on a real WordPress site |
-| Email Desk | drafts, review, approval, open in your mail app | Gmail connection (Google Cloud app) |
+| Website Content Management | AI article drafts, WordPress connect, section allow-list, approval, send; or no website connected: approve, publish yourself, record it | test on a real WordPress site |
+| Email Desk | drafts, review, approval, one-click draft in your own Gmail (never sent by Social Desk), or open in your mail app | your Google OAuth client + refresh token (gmail.compose) |
 | Posts & Scheduling | drafts, 7-day plan, calendar, DST-safe times, approval | Buffer connection |
 | Marketplace | listing drafts, defects kept, buyer reply templates, sold | — (no automation by design) |
 | Video Editing | upload, real pause detection, cut list by typing/voice, render MP4 | — (filler words not detected yet) |
 
-Optional AI drafting (emails, posts, 7-day plans, listings) uses the Claude API when `SD_ANTHROPIC_API_KEY` is set; without it, people write the text themselves.
+**Home** has one command box for all seven sections (type or speak, English or Dari): it opens the right section with the request filled in. The web app can also be installed as an app (manifest + icon).
+
+Optional AI drafting (emails, posts, 7-day plans, listings, website articles, and sorting a Home request into a section when the built-in rules cannot tell) uses the Claude API when `SD_ANTHROPIC_API_KEY` is set; without it, people write the text themselves.
 
 ### Typing and voice
 
 Every command box has a **🎤 Speak** button. It has a language choice: English, or Dari/Farsi. The words appear in the box, the person checks and corrects them, and only then continues. Voice never sends or saves anything by itself. It uses the browser's own speech recognition (Chrome, Edge, Safari on Mac and iPhone). Where a browser has none, the box says to use the keyboard's microphone key instead. Social Desk does not record or store audio.
+
+### Connecting Gmail (Email Desk)
+
+Social Desk only creates **drafts** in the customer's Gmail; the person opens Gmail and presses Send. The customer uses their own Google Cloud project:
+
+1. Google Cloud console → new project → enable the **Gmail API**.
+2. OAuth consent screen → add the scope `https://www.googleapis.com/auth/gmail.compose` → add their own address as a test user.
+3. Credentials → OAuth client ID (Web application) → note the client ID and secret.
+4. Get a refresh token for that client with the `gmail.compose` scope (for example with Google's OAuth 2.0 Playground, "Use your own OAuth credentials").
+5. In Social Desk: Connections → Connect your own Gmail → paste the address, client ID, secret and refresh token. They are stored encrypted with `SD_SECRET_KEY`.
 
 ## Requirements
 

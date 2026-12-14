@@ -10,19 +10,21 @@ import * as website from './lib/website.mjs';
 import * as drafts from './lib/drafts.mjs';
 import * as video from './lib/video.mjs';
 import * as ai from './lib/ai.mjs';
+import * as gmail from './lib/gmail.mjs';
 import { createReadStream } from 'node:fs';
 import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js' };
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js',
+  '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg' };
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
 const MODULES = [
   { key: 'billing', name: 'Quotes & Invoices', state: 'live', phase: 1 },
   { key: 'team', name: 'Team Work Center', state: 'live', phase: 2 },
   { key: 'website', name: 'Website Content Management', state: 'live', phase: 2 },
-  { key: 'email', name: 'Email Desk', state: 'live', phase: 3, note: 'Drafts and approval. Sending is from your own mail app until Gmail is connected.' },
+  { key: 'email', name: 'Email Desk', state: 'live', phase: 3, note: 'Drafts and approval. After approval: a draft in your own Gmail (when connected) or your mail app. You press Send yourself.' },
   { key: 'posts', name: 'Posts & Scheduling', state: 'live', phase: 3, note: 'Drafts, plan and calendar. Posting is by hand until Buffer is connected.' },
   { key: 'marketplace', name: 'Marketplace', state: 'live', phase: 3, note: 'Listing drafts and reply templates. You list by hand.' },
   { key: 'video', name: 'Video Editing', state: 'live', phase: 3, note: 'Upload, pause cuts, render. Filler-word detection not included yet.' },
@@ -53,8 +55,10 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   const db = openDb(dbFile);
   db.exec(team.TEAM_SCHEMA);
   db.exec(website.WEBSITE_SCHEMA);
+  website.migrateWebsite(db);
   db.exec(drafts.DRAFTS_SCHEMA);
   db.exec(video.VIDEO_SCHEMA);
+  db.exec(gmail.GMAIL_SCHEMA);
   video.markInterrupted(db);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -326,7 +330,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
     if (st && req.method === 'POST') { website.disconnectSite(db, { companyId: cid, user, role: company.role, siteId: st[1] }); return send(200, { ok: true }); }
     if (sub === '/articles' && req.method === 'GET') { need([...WRITE, 'viewer']); return send(200, website.listArticles(db, cid, { status: url.searchParams.get('status') ?? '' })); }
     if (sub === '/articles' && req.method === 'POST') return send(201, { id: website.createArticle(db, { companyId: cid, user, role: company.role, input: json }) });
-    const ar = sub.match(/^\/articles\/([0-9a-f-]{36})(?:\/(review|approve|submit|cancel))?$/);
+    const ar = sub.match(/^\/articles\/([0-9a-f-]{36})(?:\/(review|approve|submit|cancel|done))?$/);
     if (ar) {
       const [, articleId, step] = ar;
       const args = { companyId: cid, user, role: company.role, articleId };
@@ -336,6 +340,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (req.method === 'POST' && step === 'approve') { website.approve(db, { ...args, version: json.version }); return send(200, { ok: true }); }
       if (req.method === 'POST' && step === 'submit') { await website.submit(db, { ...args, fetcher }); return send(200, website.present(db, website.getArticle(db, cid, articleId))); }
       if (req.method === 'POST' && step === 'cancel') { website.cancelArticle(db, args); return send(200, { ok: true }); }
+      if (req.method === 'POST' && step === 'done') { website.markPublishedByHand(db, { ...args, version: json.version, url: json.url }); return send(200, { ok: true }); }
     }
     // ---- AI drafting (optional, server key) ----
     if (sub === '/ai/draft' && req.method === 'POST') {
@@ -345,6 +350,17 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       audit(db, { company: cid, user: user.id, action: 'ai.draft', detail: { kind: json.kind } });
       return send(200, out);
     }
+    if (sub === '/ai/classify' && req.method === 'POST') {
+      need(WRITE);
+      const out = await ai.draft('classify', { brief: json.text }, fetcher);
+      return send(200, { module: ai.MODULE_KEYS.includes(out?.module) ? out.module : null });
+    }
+    // ---- Gmail (the customer's own account; drafts only, never sends) ----
+    if (sub === '/gmail' && req.method === 'GET') { need(WRITE); return send(200, gmail.status(db, cid)); }
+    if (sub === '/gmail' && req.method === 'PUT') { gmail.connect(db, { companyId: cid, user, role: company.role, input: json }); return send(200, gmail.status(db, cid)); }
+    if (sub === '/gmail' && req.method === 'DELETE') { gmail.disconnect(db, { companyId: cid, user, role: company.role }); return send(200, { ok: true }); }
+    const gd = sub.match(/^\/drafts\/email\/([0-9a-f-]{36})\/gmail-draft$/);
+    if (gd && req.method === 'POST') return send(200, await gmail.createDraft(db, { companyId: cid, user, role: company.role, draftId: gd[1], digestOf: drafts.digest, fetcher }));
     // ---- Email Desk, Posts & Scheduling, Marketplace (shared draft workflow) ----
     const dm = sub.match(/^\/drafts\/(email|post|listing)(?:\/([0-9a-f-]{36})(?:\/(review|approve|done|cancel|sold))?)?$/);
     if (dm) {
@@ -353,7 +369,11 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       const args = { companyId: cid, user, role: company.role, module };
       if (!draftId && req.method === 'GET') return send(200, drafts.list(db, cid, module, { status: url.searchParams.get('status') ?? '', q: url.searchParams.get('q') ?? '' }));
       if (!draftId && req.method === 'POST') return send(201, { id: drafts.create(db, { ...args, input: json }) });
-      if (draftId && !action && req.method === 'GET') return send(200, drafts.present(db, drafts.get(db, cid, module, draftId)));
+      if (draftId && !action && req.method === 'GET') {
+        const out = drafts.present(db, drafts.get(db, cid, module, draftId));
+        if (module === 'email') { out.gmail_draft = gmail.draftInfo(db, draftId); out.gmail_connected = gmail.status(db, cid).connected; }
+        return send(200, out);
+      }
       if (draftId && !action && req.method === 'PUT') { drafts.update(db, { ...args, draftId, input: json }); return send(200, { ok: true }); }
       if (draftId && action && req.method === 'POST') { drafts.step(db, { ...args, draftId, action, version: json.version, done: json.done }); return send(200, { ok: true }); }
     }
