@@ -17,11 +17,11 @@ From then on, everything uses the customer's own Claude account:
 
 ## Activation codes (seller)
 
-Each code is signed with your private key and holds one email address. The app accepts a code only when the workspace owner is signed in to Claude with that same email, so a forwarded code is refused. Codes can carry an expiry date.
+Each code is signed with your private key and is tied to one Claude account: the customer opens the app, copies the **Installation ID** shown on the activation screen and sends it to you, and you issue the code for that ID (`--uid`). A forwarded code is refused in any other account. (Binding to an email also works where Claude shares the email with the page; on many accounts it does not, so the Installation ID is the default.) Codes can carry an expiry date.
 
 ```bash
 node claude-plugin/tools/licence.mjs issue --key /path/to/social-desk-private-key.json \
-  --email owner@client.ca --customer "Client Inc." --expires 2027-12-31
+  --uid <Installation ID> --customer "Client Inc." --expires 2027-12-31
 ```
 
 - **Keep the private key secret and backed up.** It is not in this repository. If you lose it, you cannot make new codes for the current app version. If it leaks, anyone can make codes. In either case, run `licence.mjs init` again with a new key and ship a new app version.

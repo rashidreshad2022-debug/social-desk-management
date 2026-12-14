@@ -31,7 +31,7 @@ When the person asks to install, set up or open Social Desk Management:
    ```
    If Gmail is not connected in this account, leave out `mcp`, and say that Email Desk will still work, with copy instead of Gmail drafts.
 4. Give the link and say what happens next:
-   - On first open, paste the **activation code** from the seller. It works only for the Claude account with the email it was issued for, so a forwarded code is refused.
+   - On first open, the person copies the **Installation ID** shown, sends it to the seller, and pastes the **activation code** they get back. The code works only in that Claude account; a forwarded code is refused.
    - Fill in **Settings** with the company details.
    - In the Claude desktop app, **Install as app** puts it on the desktop with its own icon.
    - The **🎤 Speak** button works in every section.

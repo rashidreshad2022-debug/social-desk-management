@@ -853,20 +853,27 @@
   async function licenceGate() {
     const L = window.SocialDeskLicence;
     let myEmail = '';
-    try { myEmail = (await S.user?.me())?.email ?? ''; } catch { /* no email scope */ }
+    try { myEmail = (await S.user?.email?.()) ?? (await S.user?.me())?.email ?? ''; } catch { /* email may be withheld */ }
+    S.myEmail = myEmail;
     let stored = null;
     try { const snap = await S.db.doc('settings/licence').get(); stored = snap.exists ? snap.data() : null; } catch { /* treated as not activated */ }
     if (stored?.code) {
       const v = await L.verify(stored.code);
-      const ownerOk = S.role !== 'owner' || !myEmail || L.sameEmail(v.payload?.email, myEmail);
-      if (v.ok && ownerOk) { S.licence = v.payload; return true; }
-      showActivation(v.ok ? `This workspace is licensed to another Claude account. You are signed in as ${myEmail}.` : v.reason, myEmail);
+      const ok = v.ok && (S.role !== 'owner' || belongs(v.payload));
+      if (ok) { S.licence = v.payload; return true; }
+      showActivation(v.ok ? 'This workspace is licensed to another Claude account.' : v.reason);
       return false;
     }
-    showActivation(null, myEmail);
+    showActivation(null);
     return false;
   }
-  function showActivation(problem, myEmail) {
+  // A code is tied to an Installation ID (the owner's Claude account id), or to an email when Claude shares it.
+  function belongs(p) {
+    if (p.uid) return !!S.me && p.uid === S.me;
+    if (p.email) return !!S.myEmail && window.SocialDeskLicence.sameEmail(p.email, S.myEmail);
+    return false;
+  }
+  function showActivation(problem) {
     const owner = S.role === 'owner';
     const code = h('textarea', { id: 'act', placeholder: 'SDM1.…' });
     const out = h('div');
@@ -874,18 +881,21 @@
     btn.addEventListener('click', busy(btn, async () => {
       const v = await window.SocialDeskLicence.verify(code.value);
       if (!v.ok) { out.replaceChildren(notice('error', v.reason)); return; }
-      if (!myEmail) { out.replaceChildren(notice('error', 'Claude did not share your account email with this page, so the code cannot be checked. Open the page in Claude while signed in.')); return; }
-      if (!window.SocialDeskLicence.sameEmail(v.payload.email, myEmail)) { out.replaceChildren(notice('error', `This code was issued for another email. You are signed in to Claude as ${myEmail}. Codes cannot be forwarded; ask your seller for a code for this email.`)); return; }
+      if (!belongs(v.payload)) { out.replaceChildren(notice('error', 'This code was made for another Claude account. Codes cannot be forwarded. Send your Installation ID (above) to your seller to get your own code.')); return; }
       try {
-        await S.db.doc('settings/licence').set({ code: code.value.trim().replace(/\s+/g, ''), email: v.payload.email, customer: v.payload.customer, id: v.payload.id, activated_at: nowIso(), by: S.me });
+        await S.db.doc('settings/licence').set({ code: code.value.trim().replace(/\s+/g, ''), uid: v.payload.uid ?? null, email: v.payload.email ?? null, customer: v.payload.customer ?? '', id: v.payload.id, activated_at: nowIso(), by: S.me });
         await log('licence.activate', v.payload.id);
         location.reload();
       } catch (e) { out.replaceChildren(notice('error', `Could not save the activation: ${e.message ?? e.code}`)); }
     }));
+    const idBox = h('input', { id: 'iid', value: S.me ?? '', readonly: true, 'aria-label': 'Installation ID', onfocus: (e) => e.target.select() });
+    const copy = h('button', { onclick: async (e) => { try { await navigator.clipboard.writeText(S.me ?? ''); e.target.textContent = 'Copied'; } catch { idBox.focus(); idBox.select(); } } }, 'Copy ID');
     $app.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'card' }, h('h1', {}, 'Activate Social Desk Management'),
       problem ? notice('error', problem) : null,
-      owner ? [h('p', {}, 'Paste the activation code you received. It works only for the Claude account with the email it was issued for.'),
-        h('p', { class: 'hint' }, myEmail ? `You are signed in to Claude as ${myEmail}.` : 'Your Claude email is not visible here yet.'),
+      owner ? [
+        h('p', {}, '1. Send this Installation ID to your seller. 2. Paste the activation code you get back. The code works only for this Claude account.'),
+        S.me ? [h('label', { for: 'iid' }, 'Your Installation ID'), h('div', { class: 'row' }, h('div', { class: 'spacer' }, idBox), copy)] : notice('warn', 'Claude has not given this page an Installation ID. Open it from your Claude account while signed in.'),
+        S.myEmail ? h('p', { class: 'hint' }, `Signed in as ${S.myEmail}.`) : null,
         h('label', { for: 'act' }, 'Activation code'), code, out, btn]
         : h('p', {}, 'This workspace has not been activated yet. Ask the owner who shared it with you to activate it.'))));
   }
