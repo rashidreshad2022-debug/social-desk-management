@@ -859,7 +859,8 @@
     try { const snap = await S.db.doc('settings/licence').get(); stored = snap.exists ? snap.data() : null; } catch { /* treated as not activated */ }
     if (stored?.code) {
       const v = await L.verify(stored.code);
-      const ok = v.ok && (S.role !== 'owner' || belongs(v.payload));
+      // A stored activation stays valid when this view is not given an id (some mobile views); a new activation still needs the match.
+      const ok = v.ok && (S.role !== 'owner' || !S.me || belongs(v.payload));
       if (ok) { S.licence = v.payload; return true; }
       showActivation(v.ok ? 'This workspace is licensed to another Claude account.' : v.reason);
       return false;
