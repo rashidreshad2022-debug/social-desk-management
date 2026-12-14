@@ -173,7 +173,7 @@
     post: 'Draft one social media post. Return {"text": string, "hashtags": string, "image_brief": string}. Under 280 characters if X is mentioned.',
     plan: 'Draft a 7-day social plan. Return {"days": [{"text": string, "hashtags": string}] with exactly 7 items}.',
     listing: 'Draft a Marketplace listing. Return {"title": string, "description": string, "category": string, "price": digits only if given, "defects": only defects stated}.',
-    article: 'Draft a website article. Return {"title": string, "body": plain text with paragraphs}.',
+    article: 'Draft a website article. Return {"title": string, "body": plain text with paragraphs, "excerpt": one sentence, "tags": comma-separated}.',
   };
 
   // ---------- shell ----------
@@ -186,9 +186,9 @@
     ['posts', 'Posts & Scheduling', [['posts-new', 'New post'], ['posts-plan', '7-day plan'], ['posts', 'Calendar']]],
     ['marketplace', 'Marketplace', [['marketplace-new', 'New listing'], ['marketplace', 'Listings']]],
     ['video', 'Video Editing', [['video-new', 'New edit'], ['video', 'Edits']]],
-    ['|', 'Workspace'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
+    ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
-  const STAFF_HIDE = ['billing', 'website', 'email', 'posts', 'marketplace', 'video', 'approvals', 'activity'];
+  const STAFF_HIDE = ['billing', 'website', 'email', 'posts', 'marketplace', 'video', 'connections', 'approvals', 'activity'];
   let navOpen = false;
   let lastHash = null;
 
@@ -218,7 +218,7 @@
     const V = {
       home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
       team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'team-report': teamReport,
-      approvals: viewApprovals, activity: viewActivity, settings: viewSettings,
+      approvals: viewApprovals, activity: viewActivity, settings: viewSettings, connections: viewConnections,
     };
     for (const m of Object.keys(MOD)) { V[MOD[m].route] = () => draftList(main, m); V[`${MOD[m].route}-new`] = () => draftEditor(main, m, null); V[`${MOD[m].route}-item`] = () => draftItem(main, m, id); }
     V['posts-plan'] = () => postPlan(main);
@@ -238,15 +238,21 @@
     const out = h('div');
     const go2 = h('button', { class: 'primary' }, 'Prepare it');
     go2.addEventListener('click', busy(go2, () => routeCommand(box.value, out)));
-    const due = S.tasks.filter((t) => !['completed', 'cancelled'].includes(t.status) && (S.role !== 'staff' || t.assignee === S.me));
+    const week = plusDays(7);
+    const due = S.tasks.filter((t) => !['completed', 'cancelled'].includes(t.status) && (S.role !== 'staff' || t.assignee === S.me) && (!t.due || t.due <= week))
+      .sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    const owed = S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status)).reduce((a, d) => a + (d.total ?? 0) - (d.payments ?? []).reduce((x, p) => x + p.cents, 0), 0);
     add(main, h('h1', {}, 'Social Desk Management'), h('p', { class: 'sub-title' }, `${S.settings.legal_name || 'Set your company details in Settings'} · ${S.role}`),
       h('div', { class: 'card command' }, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box), h('div', { class: 'row' }, go2), out),
       S.role === 'staff' ? null : h('div', { class: 'tiles' },
         tile(S.docs.filter((d) => d.status === 'draft').length, 'Quote/invoice drafts'),
+        tile(S.docs.filter((d) => d.kind === 'quote' && ['issued', 'sent'].includes(d.status)).length, 'Quotes awaiting answer'),
         tile(S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status) && d.until < today()).length, 'Overdue invoices'),
+        tile(money(owed), 'Outstanding balance'),
         tile(S.tasks.filter((t) => t.status === 'awaiting_approval').length + S.drafts.filter((d) => d.status === 'ready_for_review').length, 'Waiting for approval'),
         tile(S.drafts.filter((d) => d.status === 'approved').length, 'Approved, to do')),
-      h('h2', {}, S.role === 'staff' ? 'My open tasks' : 'Open tasks'), taskTable(due.slice(0, 8)),
+      h('h2', {}, S.role === 'staff' ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(due.slice(0, 10)),
+      S.role === 'staff' ? null : [h('h2', {}, 'Recent quotes & invoices'), docTable([...S.docs].sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? '')).slice(0, 5))],
       installBox());
   }
 
@@ -300,12 +306,15 @@
   function billingList(main) {
     if (!manager() && S.role !== 'viewer') { add(main, notice('info', 'Your role does not include Quotes & Invoices.')); return; }
     const q = h('input', { type: 'search', placeholder: 'Search number or customer', 'aria-label': 'Search' });
+    const kindSel = h('select', { 'aria-label': 'Type' }, h('option', { value: '' }, 'All types'), h('option', { value: 'quote' }, 'Quotes'), h('option', { value: 'invoice' }, 'Invoices'));
+    const statSel = h('select', { 'aria-label': 'Status' }, ['', 'draft', 'issued', 'sent', 'accepted', 'paid', 'void'].map((x) => h('option', { value: x }, x || 'All statuses')));
     const list = h('div');
-    const draw = () => list.replaceChildren(docTable([...S.docs].sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? '')).filter((d) => `${d.number ?? ''} ${d.client?.name ?? ''}`.toLowerCase().includes(q.value.toLowerCase()))));
-    q.addEventListener('input', draw);
+    const draw = () => list.replaceChildren(docTable([...S.docs].sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''))
+      .filter((d) => (!kindSel.value || d.kind === kindSel.value) && (!statSel.value || d.status === statSel.value) && `${d.number ?? ''} ${d.client?.name ?? ''}`.toLowerCase().includes(q.value.toLowerCase()))));
+    q.addEventListener('input', draw); kindSel.addEventListener('change', draw); statSel.addEventListener('change', draw);
     add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Quotes & Invoices'), h('p', { class: 'sub-title' }, 'Saved in this workspace and open on every device.')), h('div', { class: 'spacer' }),
       manager() ? h('button', { onclick: () => go('billing-chat') }, 'Chat') : null, manager() ? h('button', { class: 'primary', onclick: () => { sessionStorage.removeItem('sd-prefill'); go('billing-new'); } }, 'New') : null),
-    h('div', { class: 'card row' }, h('div', { class: 'spacer' }, q)), list);
+    h('div', { class: 'card row' }, h('div', { class: 'spacer' }, q), kindSel, statSel), list);
     draw();
   }
   function billingChat(main) {
@@ -512,19 +521,24 @@
   const T_BADGE = { assigned: 'draft', in_progress: 'issued', awaiting_approval: 'overdue', returned: 'void', completed: 'paid', cancelled: 'planned' };
   function taskTable(rows) {
     if (!rows.length) return h('div', { class: 'card empty' }, 'No tasks here.');
-    return h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, ['Task', 'Person', 'Deadline', 'Status'].map((x) => h('th', {}, x)))),
+    return h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, ['Task', 'Person', 'Project', 'Deadline', 'Status'].map((x) => h('th', {}, x)))),
       h('tbody', {}, rows.map((t) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(`team-item--${t.id}`), onkeydown: (e) => { if (e.key === 'Enter') go(`team-item--${t.id}`); } },
-        h('td', {}, t.title), h('td', {}, t.assignee_name || nameOf(t.assignee)), h('td', {}, t.due || '—'),
+        h('td', {}, t.title), h('td', {}, t.assignee_name || nameOf(t.assignee)), h('td', {}, t.project || '—'), h('td', {}, t.due || '—'),
         h('td', {}, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status]), t.due && t.due < today() && !['completed', 'cancelled'].includes(t.status) ? h('span', { class: 'badge overdue' }, ' overdue') : null)))));
   }
   const visibleTasks = () => S.tasks.filter((t) => S.role !== 'staff' || t.assignee === S.me);
   function teamList(main) {
     const st = h('select', { 'aria-label': 'Status' }, [['open', 'Open'], ['', 'All'], ...Object.entries(T_LABEL)].map(([v, l]) => h('option', { value: v }, l)));
+    const who = S.role === 'staff' ? null : h('select', { 'aria-label': 'Person' }, h('option', { value: '' }, 'Everyone'), people().map((p) => h('option', { value: p.id }, p.name)));
+    const q = h('input', { type: 'search', placeholder: 'Search task or project', 'aria-label': 'Search' });
     const list = h('div');
-    const draw = () => list.replaceChildren(taskTable(visibleTasks().filter((t) => !st.value || t.status === st.value || (st.value === 'open' && !['completed', 'cancelled'].includes(t.status))).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))));
-    st.addEventListener('change', draw);
+    const draw = () => list.replaceChildren(taskTable(visibleTasks()
+      .filter((t) => (!st.value || t.status === st.value || (st.value === 'open' && !['completed', 'cancelled'].includes(t.status))) && (!who?.value || t.assignee === who.value)
+        && `${t.title} ${t.project ?? ''}`.toLowerCase().includes(q.value.toLowerCase()))
+      .sort((a, b) => (a.due || '9').localeCompare(b.due || '9'))));
+    st.addEventListener('change', draw); who?.addEventListener('change', draw); q.addEventListener('input', draw);
     add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Team Work Center'), h('p', { class: 'sub-title' }, S.role === 'staff' ? 'Tasks assigned to you.' : 'All tasks in this workspace.')), h('div', { class: 'spacer' }), manager() ? h('button', { class: 'primary', onclick: () => go('team-assign') }, 'Quick Assign') : null),
-      h('div', { class: 'card row' }, st), list);
+      h('div', { class: 'card row' }, h('div', { class: 'spacer' }, q), who, st), list);
     draw();
   }
   function people() {
@@ -535,6 +549,8 @@
   function parseAssign(text, members) {
     let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
     const out = {};
+    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
+    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
     for (const [n, m] of members.flatMap((p) => [[p.name, p], [p.name.split(' ')[0], p]]).filter(([n]) => n && n.length > 1).sort((a, b) => b[0].length - a[0].length)) {
       const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
       if (re.test(rest)) { out.assignee = m.id; rest = rest.replace(re, '$1'); break; }
@@ -558,14 +574,15 @@
     const title = h('input', { id: 'qt' });
     const due = h('input', { id: 'qd', type: 'date' });
     const notes = h('textarea', { id: 'qn' });
+    const project = h('input', { id: 'qj', placeholder: 'optional' });
     const out = h('div');
-    const fill = () => { const p = parseAssign(ta.value, ps); if (p.assignee) person.value = p.assignee; if (p.title) title.value = p.title; if (p.due) due.value = p.due; };
+    const fill = () => { const p = parseAssign(ta.value, ps); if (p.assignee) person.value = p.assignee; if (p.title) title.value = p.title; if (p.due) due.value = p.due; if (p.project) project.value = p.project; };
     const saveBtn = h('button', { class: 'primary' }, 'Assign task');
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
       if (!person.value || !title.value.trim()) { out.replaceChildren(notice('error', 'Choose the person and write the task.')); return; }
       const p = ps.find((x) => x.id === person.value);
       const ref = S.db.collection('tasks').doc();
-      await ref.set({ title: title.value.trim(), notes: notes.value.trim(), assignee: p.id, assignee_name: p.name, due: due.value || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
+      await ref.set({ title: title.value.trim(), notes: notes.value.trim(), project: project.value.trim() || null, assignee: p.id, assignee_name: p.name, due: due.value || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
         history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `to ${p.name}${due.value ? `, due ${due.value}` : ''}` }] });
       await log('task.create', ref.id);
       go(`team-item--${ref.id}`);
@@ -573,12 +590,69 @@
     add(main, h('h1', {}, 'Quick Assign'), h('p', { class: 'sub-title' }, 'Type or speak who should do what and by when. Check the form, then assign.'),
       ps.length < 2 ? notice('info', 'To assign to staff, they need access to this workspace (Settings → People). You can assign to yourself now.') : null,
       h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Instruction'), ta, voice(ta), h('div', { class: 'row' }, h('button', { onclick: fill }, 'Fill the form'))),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'qp' }, 'Person *'), person), h('div', {}, h('label', { for: 'qd' }, 'Deadline'), due), h('div', { class: 'full' }, h('label', { for: 'qt' }, 'Task *'), title), h('div', { class: 'full' }, h('label', { for: 'qn' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'qp' }, 'Person *'), person), h('div', {}, h('label', { for: 'qd' }, 'Deadline'), due), h('div', { class: 'full' }, h('label', { for: 'qt' }, 'Task *'), title), h('div', {}, h('label', { for: 'qj' }, 'Project'), project), h('div', {}), h('div', { class: 'full' }, h('label', { for: 'qn' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
     if (ta.value) fill();
+  }
+  function taskEdit(main, t) {
+    if (!manager()) { add(main, notice('info', 'Only managers edit tasks.')); return; }
+    const ps = people();
+    const person = h('select', { id: 'ep' }, ps.map((p) => h('option', { value: p.id, selected: p.id === t.assignee }, `${p.name} (${p.role})`)));
+    const title = h('input', { id: 'et', value: t.title });
+    const due = h('input', { id: 'ed', type: 'date', value: t.due ?? '' });
+    const project = h('input', { id: 'ej', value: t.project ?? '' });
+    const notes = h('textarea', { id: 'en', value: t.notes ?? '' });
+    const out = h('div');
+    const saveBtn = h('button', { class: 'primary' }, 'Save changes');
+    saveBtn.addEventListener('click', busy(saveBtn, async () => {
+      if (!title.value.trim()) { out.replaceChildren(notice('error', 'Write the task.')); return; }
+      const p = ps.find((x) => x.id === person.value);
+      const changes = [];
+      if (p.id !== t.assignee) changes.push(`to ${p.name}`);
+      if ((due.value || null) !== (t.due ?? null)) changes.push(`deadline ${due.value || 'none'}`);
+      if (title.value.trim() !== t.title) changes.push('title');
+      await S.db.doc(`tasks/${t.id}`).update({ title: title.value.trim(), notes: notes.value.trim(), project: project.value.trim() || null, assignee: p.id, assignee_name: p.name, due: due.value || null, updated: nowIso(),
+        history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'edited', text: changes.join(', ') }] });
+      await log('task.edit', t.id);
+      go(`team-item--${t.id}`);
+    }));
+    add(main, h('a', { href: `#team-item--${t.id}` }, '← Task'), h('h1', {}, 'Edit task'),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ep' }, 'Person *'), person), h('div', {}, h('label', { for: 'ed' }, 'Deadline'), due),
+        h('div', { class: 'full' }, h('label', { for: 'et' }, 'Task *'), title, voice(title)), h('div', {}, h('label', { for: 'ej' }, 'Project'), project), h('div', {}),
+        h('div', { class: 'full' }, h('label', { for: 'en' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
+  }
+  // Small files on a task (photos, PDFs), kept in this workspace's database. Large files belong in your own drive.
+  const FILE_MAX = 600 * 1024;
+  const taskFiles = {};
+  function filesOf(tid) {
+    if (!taskFiles[tid]) {
+      taskFiles[tid] = { rows: null };
+      listen(`files-${tid}`, S.db.collection(`tasks/${tid}/files`), (rows) => { taskFiles[tid].rows = rows; });
+    }
+    return taskFiles[tid].rows;
   }
   function teamTask(main, id) {
     const t = S.tasks.find((x) => x.id === id);
     if (!t || (S.role === 'staff' && t.assignee !== S.me)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
+    if (location.hash.endsWith('--edit')) return taskEdit(main, t);
+    const files = filesOf(t.id);
+    const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf' });
+    const attach = h('button', {}, 'Attach file');
+    attach.addEventListener('click', busy(attach, async () => {
+      const fl = file.files[0]; if (!fl) return;
+      if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in a message.`); return; }
+      if (!['image/png', 'image/jpeg', 'application/pdf'].includes(fl.type)) { toast('error', 'Attach a PNG, JPEG or PDF.'); return; }
+      const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+      try {
+        await S.db.collection(`tasks/${t.id}/files`).add({ name: fl.name.slice(0, 120), mime: fl.type, size: fl.size, b64, by: S.me, at: nowIso() });
+        await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'file', text: fl.name.slice(0, 120) }] });
+        await log('task.file', t.id);
+      } catch (e) { toast('error', `The file could not be saved: ${e.message ?? e.code}`); }
+    }));
+    const getFile = async (f) => {
+      const blob = new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime });
+      if (S.dl) await S.dl.save({ filename: f.name, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.'));
+      else toast('warn', 'Downloads are not available in this view.');
+    };
     const mine = t.assignee === S.me;
     const ref = S.db.doc(`tasks/${t.id}`);
     const out = h('div');
@@ -592,14 +666,17 @@
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
     add(main, h('a', { href: '#team' }, '← Tasks'), h('h1', {}, `${t.title} `, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
-      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)}${t.due ? ` · deadline ${t.due}` : ''}`), t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
+      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)} · from ${nameOf(t.by)}${t.due ? ` · deadline ${t.due}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`), t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
       h('div', { class: 'row' },
         mine && ['assigned', 'returned'].includes(t.status) ? move('Start', 'in_progress', 'start') : null,
         mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Send for approval', 'awaiting_approval', 'submit', { label: 'What did you do?' }, 'primary') : null,
         manager() && t.status === 'awaiting_approval' ? move('Approve', 'completed', 'approve', null, 'primary') : null,
         manager() && ['awaiting_approval', 'completed'].includes(t.status) ? move('Return with changes', 'returned', 'return', { label: 'What needs to change?', required: true }) : null,
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),
-      S.role !== 'viewer' ? h('div', { class: 'card' }, h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send)) : null,
+      manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
+      S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
+        h('label', { for: 'tf' }, `Attach a photo or PDF (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
       h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${e.kind}${e.text ? `: ${e.text}` : ''}`))));
   }
   function teamReport(main) {
@@ -626,16 +703,16 @@
   const CHANNELS = ['Facebook Page', 'Instagram', 'LinkedIn', 'X', 'TikTok', 'YouTube Shorts', 'Threads', 'Pinterest', 'Google Business Profile', 'Bluesky', 'Mastodon'];
   const MOD = {
     article: { route: 'website', name: 'Website Content', one: 'article', ai: 'article', hint: 'e.g. An Education article: how to measure a window, 3 short tips',
-      fields: [['site', 'Website address'], ['section', 'Section (e.g. Education, News)'], ['title', 'Title *', { req: 1, voice: 1, full: 1 }], ['body', 'Article *', { req: 1, area: 1, voice: 1, full: 1 }]],
+      fields: [['site', 'Website address'], ['section', 'Section (e.g. Education, News)'], ['title', 'Title *', { req: 1, voice: 1, full: 1 }], ['body', 'Article *', { req: 1, area: 1, voice: 1, full: 1 }], ['excerpt', 'Excerpt'], ['tags', 'Tags (comma between)']],
       done: 'I published it', help: 'Approved articles can be published by Claude in chat with a WordPress connector, or copied into your site by hand.' },
     email: { route: 'email', name: 'Email Desk', one: 'email', ai: 'email', hint: 'e.g. Reply to Pat: measuring is booked for Tuesday 10am, ask to clear the windowsills',
-      fields: [['to', 'To * (commas between)', { req: 1 }], ['cc', 'Cc'], ['subject', 'Subject *', { req: 1, voice: 1, full: 1 }], ['body', 'Message *', { req: 1, area: 1, voice: 1, full: 1 }]],
+      fields: [['to', 'To * (commas between)', { req: 1 }], ['cc', 'Cc'], ['bcc', 'Bcc'], ['from_note', 'Send from (your address)'], ['subject', 'Subject *', { req: 1, voice: 1, full: 1 }], ['body', 'Message *', { req: 1, area: 1, voice: 1, full: 1 }]],
       done: 'I sent it', help: 'After approval: create the draft in your own Gmail with one click, check it there and send it yourself.' },
     post: { route: 'posts', name: 'Posts & Scheduling', one: 'post', ai: 'post', hint: 'e.g. Winter sale: 15% off insulation kits until Jan 10, Toronto store only',
-      fields: [['channels', 'Channels *', { chans: 1, full: 1 }], ['text', 'Post text *', { req: 1, area: 1, voice: 1, full: 1 }], ['hashtags', 'Hashtags'], ['when', 'Planned date and time (your time zone)', { type: 'datetime-local' }], ['image_brief', 'Image idea', { area: 1, voice: 1, full: 1 }]],
+      fields: [['channels', 'Channels *', { chans: 1, full: 1 }], ['text', 'Post text *', { req: 1, area: 1, voice: 1, full: 1 }], ['hashtags', 'Hashtags'], ['campaign', 'Campaign'], ['when', 'Planned date and time', { type: 'datetime-local' }], ['tz', 'Time zone', { tz: 1 }], ['image_brief', 'Image idea (for you or a designer)', { area: 1, voice: 1, full: 1 }]],
       done: 'I posted it', help: 'Social Desk does not post for you yet. Copy the text and post it at the planned time, then record the link.' },
     listing: { route: 'marketplace', name: 'Marketplace', one: 'listing', ai: 'listing', hint: 'e.g. Used oak window frame 90x120, small scratch on left, $120, pickup Scarborough',
-      fields: [['title', 'Title *', { req: 1, voice: 1, full: 1 }], ['price', 'Price (CAD)'], ['condition', 'Condition', { opts: ['New', 'Used - like new', 'Used - good', 'Used - fair', 'For parts'] }], ['description', 'Description * (true facts only)', { req: 1, area: 1, voice: 1, full: 1 }], ['defects', 'Known defects (shown to buyers)', { area: 1, voice: 1, full: 1 }], ['pickup', 'Pickup / delivery']],
+      fields: [['title', 'Title *', { req: 1, voice: 1, full: 1 }], ['price', 'Price (CAD)'], ['condition', 'Condition', { opts: ['New', 'Used - like new', 'Used - good', 'Used - fair', 'For parts'] }], ['description', 'Description * (true facts only)', { req: 1, area: 1, voice: 1, full: 1 }], ['category', 'Category'], ['quantity', 'Quantity'], ['defects', 'Known defects (shown to buyers)', { area: 1, voice: 1, full: 1 }], ['pickup', 'Pickup'], ['delivery', 'Delivery']],
       done: 'I listed it', help: 'Social Desk never posts on Marketplace. Copy the listing, post it with your real photos, then paste the link.' },
     video: { route: 'video', name: 'Video Editing', one: 'edit', ai: null, hint: 'e.g. Cut 0:12 to 0:15 and 1:40 to 1:52, remove long pauses, keep my voice natural',
       fields: [['video', 'Video name *', { req: 1, full: 1 }], ['cuts', 'What to cut (times, or "remove pauses") *', { req: 1, area: 1, voice: 1, full: 1 }], ['music', 'Background music (your own file name, optional)']],
@@ -646,18 +723,29 @@
   const digest = (d) => JSON.stringify(d.data);
   function draftTable(rows, showMod) {
     if (!rows.length) return h('div', { class: 'card empty' }, 'Nothing here.');
-    return h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, [showMod ? 'Section' : null, 'Title', 'Status', 'Updated'].filter(Boolean).map((x) => h('th', {}, x)))),
+    const detail = (d) => { const x = d.data; return d.module === 'email' ? `To ${x.to}` : d.module === 'post' ? `${(x.channels ?? []).join(', ')}${x.when ? ` · ${x.when.replace('T', ' ')} ${x.tz ?? ''}` : ''}` : d.module === 'listing' ? [x.price ? `$${x.price}` : 'no price', x.condition].filter(Boolean).join(' · ') : d.module === 'article' ? (x.site || 'publish by hand') : (x.video ?? ''); };
+    return h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, [showMod ? 'Section' : null, 'Title', 'Detail', 'Status', 'Updated'].filter(Boolean).map((x) => h('th', {}, x)))),
       h('tbody', {}, rows.map((d) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(`${MOD[d.module].route}-item--${d.id}`), onkeydown: (e) => { if (e.key === 'Enter') go(`${MOD[d.module].route}-item--${d.id}`); } },
-        showMod ? h('td', {}, MOD[d.module].name) : null, h('td', {}, d.title, d.module === 'post' && d.data.when ? h('div', { class: 'hint' }, d.data.when.replace('T', ' ')) : null),
-        h('td', {}, h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status])), h('td', {}, (d.updated ?? '').slice(0, 10))))));
+        showMod ? h('td', {}, MOD[d.module].name) : null, h('td', {}, d.title), h('td', {}, detail(d)),
+        h('td', {}, h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status]), d.done?.sold_at ? h('span', { class: 'badge paid' }, ' sold') : null), h('td', {}, (d.updated ?? '').slice(0, 10))))));
   }
   function draftList(main, m) {
     if (!manager() && S.role !== 'viewer') { add(main, notice('info', 'Your role does not include this section.')); return; }
     const M = MOD[m];
-    const rows = S.drafts.filter((d) => d.module === m).sort((a, b) => (m === 'post' ? (a.data.when || '9').localeCompare(b.data.when || '9') : (b.updated ?? '').localeCompare(a.updated ?? '')));
+    const st = h('select', { 'aria-label': 'Status' }, h('option', { value: '' }, 'All'), Object.entries(D_LABEL).map(([v, l]) => h('option', { value: v }, l)));
+    const q = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search' });
+    const list = h('div');
+    const draw = () => {
+      const rows = S.drafts.filter((d) => d.module === m && (!st.value || d.status === st.value) && `${d.title} ${JSON.stringify(d.data)}`.toLowerCase().includes(q.value.toLowerCase()))
+        .sort((a, b) => (m === 'post' ? (a.data.when || '9').localeCompare(b.data.when || '9') : (b.updated ?? '').localeCompare(a.updated ?? '')));
+      if (m !== 'post' || !rows.length) { list.replaceChildren(draftTable(rows)); return; }
+      list.replaceChildren(...Object.entries(rows.reduce((acc, d) => { const k = d.data.when ? d.data.when.slice(0, 10) : 'Not scheduled'; (acc[k] ||= []).push(d); return acc; }, {}))
+        .flatMap(([day, items]) => [h('h2', {}, day === 'Not scheduled' ? day : new Date(`${day}T12:00`).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })), draftTable(items)]));
+    };
+    st.addEventListener('change', draw); q.addEventListener('input', draw);
     add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, M.name), h('p', { class: 'sub-title' }, M.help)), h('div', { class: 'spacer' }), manager() ? h('button', { class: 'primary', onclick: () => go(`${M.route}-new`) }, `New ${M.one}`) : null),
-      m === 'post' ? Object.entries(rows.reduce((acc, d) => { const k = d.data.when ? d.data.when.slice(0, 10) : 'Not scheduled'; (acc[k] ||= []).push(d); return acc; }, {})).map(([day, items]) => [h('h2', {}, day), draftTable(items)]) : draftTable(rows));
-    if (m === 'post' && !rows.length) add(main, draftTable([]));
+      h('div', { class: 'card row' }, h('div', { class: 'spacer' }, q), st), list);
+    draw();
   }
   function draftEditor(main, m, d) {
     if (!manager()) { add(main, notice('info', 'Only managers write here.')); return; }
@@ -667,6 +755,7 @@
     const chans = {};
     const fields = M.fields.map(([k, label, o = {}]) => {
       if (o.chans) return h('div', { class: 'full' }, h('label', {}, label), h('div', { class: 'row' }, CHANNELS.map((c) => { chans[c] = h('input', { type: 'checkbox', id: `c_${c}`, checked: (v.channels ?? []).includes(c) }); return h('label', { class: 'row', for: `c_${c}` }, chans[c], c); })));
+      if (o.tz) { F[k] = h('input', { id: `f_${k}`, value: v[k] || Intl.DateTimeFormat().resolvedOptions().timeZone }); return h('div', {}, h('label', { for: `f_${k}` }, label), F[k]); }
       F[k] = o.area ? h('textarea', { id: `f_${k}`, value: v[k] ?? '' }) : o.opts ? h('select', { id: `f_${k}` }, h('option', { value: '' }, 'Choose…'), o.opts.map((x) => h('option', { value: x, selected: v[k] === x }, x))) : h('input', { id: `f_${k}`, value: v[k] ?? '', type: o.type ?? 'text' });
       return h('div', { class: o.full ? 'full' : '' }, h('label', { for: `f_${k}` }, label), F[k], o.voice ? voice(F[k]) : null);
     });
@@ -693,9 +782,11 @@
         for (const [k, label, o = {}] of M.fields) if (o.req && !data[k]) throw new Error(`${label.replace(' *', '')} is required.`);
         if (m === 'post' && !data.channels.length) throw new Error('Choose at least one channel.');
         if (m === 'post' && data.channels.includes('X') && [...data.text].length > 280) throw new Error('X allows 280 characters.');
-        if (m === 'email') for (const e of `${data.to},${data.cc}`.split(/[,;\s]+/).filter(Boolean)) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`${e} is not an email address.`);
+        if (m === 'post' && data.tz) { try { new Intl.DateTimeFormat('en-CA', { timeZone: data.tz }); } catch { throw new Error('Time zone: use a name like America/Toronto.'); } }
+        if (m === 'listing' && data.quantity && !/^\d{1,5}$/.test(data.quantity)) throw new Error('Quantity: a whole number.');
+        if (m === 'email') for (const e of `${data.to},${data.cc},${data.bcc}`.split(/[,;\s]+/).filter(Boolean)) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`${e} is not an email address.`);
         if (m === 'listing' && data.price && !/^\d{1,7}(\.\d{2})?$/.test(data.price)) throw new Error('Price: digits, e.g. 120 or 120.00.');
-        if (m === 'post' && data.when) data.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (m === 'post' && !data.tz) data.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const title = (data.title || data.subject || data.video || data.text || '').slice(0, 80);
         const ref = d ? S.db.doc(`drafts/${d.id}`) : S.db.collection('drafts').doc();
         await ref.set({ module: m, title, data, status: 'draft', approval: null, done: null, by: d?.by ?? S.me, created: d?.created ?? nowIso(), updated: nowIso() });
@@ -717,28 +808,31 @@
     const out = h('div');
     const step = (label, fn, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, async () => { try { await fn(); } catch (e) { out.replaceChildren(notice('error', e.message)); } })); return b; };
     const x = d.data;
-    const plain = m === 'email' ? `To: ${x.to}${x.cc ? `\nCc: ${x.cc}` : ''}\nSubject: ${x.subject}\n\n${x.body}` : m === 'post' ? `${x.text}${x.hashtags ? `\n\n${x.hashtags}` : ''}` : m === 'listing'
-      ? `${x.title}\n${x.price ? `$${x.price} CAD\n` : ''}${x.condition ? `Condition: ${x.condition}\n` : ''}\n${x.description}${x.defects ? `\n\nKnown defects: ${x.defects}` : ''}${x.pickup ? `\n${x.pickup}` : ''}`
-      : m === 'video' ? `Social Desk: edit the video "${x.video}" with this approved cut list.\nCuts: ${x.cuts}${x.music ? `\nBackground music: ${x.music} (quiet, ducked under speech)` : ''}\nKeep the original file. Export MP4 (H.264/AAC).` : `${x.title}\n\n${x.body}`;
+    const plain = m === 'email' ? `To: ${x.to}${x.cc ? `\nCc: ${x.cc}` : ''}${x.bcc ? `\nBcc: ${x.bcc}` : ''}\nSubject: ${x.subject}\n\n${x.body}` : m === 'post' ? `${x.text}${x.hashtags ? `\n\n${x.hashtags}` : ''}` : m === 'listing'
+      ? `${x.title}\n${x.price ? `$${x.price} CAD\n` : ''}${x.condition ? `Condition: ${x.condition}\n` : ''}${x.category ? `Category: ${x.category}\n` : ''}${x.quantity ? `Quantity: ${x.quantity}\n` : ''}\n${x.description}${x.defects ? `\n\nKnown defects: ${x.defects}` : ''}${x.pickup ? `\nPickup: ${x.pickup}` : ''}${x.delivery ? `\nDelivery: ${x.delivery}` : ''}`
+      : m === 'video' ? `Social Desk: edit the video "${x.video}" with this approved cut list.\nCuts: ${x.cuts}${x.music ? `\nBackground music: ${x.music} (quiet, ducked under speech)` : ''}\nKeep the original file. Export MP4 (H.264/AAC).` : `${x.title}\n\n${x.body}${x.tags ? `\n\nTags: ${x.tags}` : ''}`;
     const approved = d.status === 'approved' && d.approval?.digest === digest(d);
     const copyBtn = h('button', { onclick: async (e) => { try { await navigator.clipboard.writeText(plain); e.target.textContent = 'Copied'; } catch { out.replaceChildren(notice('warn', 'Copy was blocked. Select the text below and copy it.')); } } }, m === 'video' ? 'Copy instructions for Claude' : 'Copy text');
     const gmailBtn = m === 'email' && approved && S.mcp ? step('Create draft in my Gmail', async () => {
       const toList = x.to.split(/[,;\s]+/).filter(Boolean);
       const ccList = (x.cc || '').split(/[,;\s]+/).filter(Boolean);
-      const res = await S.mcp.callTool('Gmail', 'create_draft', { to: toList, cc: ccList, subject: x.subject, body: x.body });
+      const bccList = (x.bcc || '').split(/[,;\s]+/).filter(Boolean);
+      const res = await S.mcp.callTool('Gmail', 'create_draft', { to: toList, cc: ccList, ...(bccList.length ? { bcc: bccList } : {}), subject: x.subject, body: x.body });
       const url = res?.payload?.viewUrl ?? res?.payload?.draft?.viewUrl;
       await ref.update({ gmail_draft: { at: nowIso(), url: typeof url === 'string' && url.startsWith('https://') ? url : null }, updated: nowIso() });
       await log('email.gmail_draft', d.id);
       toast('ok', 'Draft created in your Gmail. Open Gmail, check it and send it yourself.');
     }, 'primary') : null;
-    add(main, h('a', { href: `#${M.route}` }, `← ${M.name}`), h('h1', {}, `${d.title} `, h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status])),
+    const split = (v) => (v || '').split(/[,;\s]+/).filter(Boolean).join(',');
+    const mailto = m === 'email' && approved ? h('a', { class: 'button-link', target: '_blank', rel: 'noopener', href: `mailto:${encodeURIComponent(split(x.to))}?${new URLSearchParams({ ...(x.cc ? { cc: split(x.cc) } : {}), ...(x.bcc ? { bcc: split(x.bcc) } : {}), subject: x.subject, body: x.body }).toString().replace(/\+/g, '%20')}` }, 'Open in my mail app') : null;
+    add(main, h('a', { href: `#${M.route}` }, `← ${M.name}`), h('h1', {}, `${d.title} `, h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status]), d.done?.sold_at ? h('span', { class: 'badge paid' }, ' sold') : null),
       d.approval ? h('p', { class: 'hint' }, `Approved by ${nameOf(d.approval.by)} on ${new Date(d.approval.at).toLocaleString('en-CA')}`) : null,
       d.status === 'approved' ? notice('info', M.help) : null,
       d.gmail_draft ? notice('ok', 'A Gmail draft was created from this approved version.') : null,
       d.gmail_draft?.url ? h('a', { href: d.gmail_draft.url }, 'Open the draft in Gmail') : null,
-      d.status === 'done' ? notice('ok', `Recorded as done by ${nameOf(d.done.by)} on ${new Date(d.done.at).toLocaleString('en-CA')}${d.done.url ? ` · ${d.done.url}` : ''}. Social Desk did not send or post it itself.`) : null,
+      d.status === 'done' ? notice('ok', `Recorded as done by ${nameOf(d.done.by)} on ${new Date(d.done.at).toLocaleString('en-CA')}${d.done.url ? ` · ${d.done.url}` : ''}. Social Desk did not send or post it itself.${d.done.sold_at ? ` Sold (recorded by ${nameOf(d.done.sold_by)}).` : ''}`) : null,
       out,
-      h('div', { class: 'row' }, copyBtn, gmailBtn,
+      h('div', { class: 'row' }, copyBtn, gmailBtn, mailto,
         manager() && ['draft', 'ready_for_review', 'approved'].includes(d.status) ? h('button', { onclick: () => go(`${M.route}-item--${d.id}--edit`) }, 'Edit') : null,
         manager() && d.status === 'draft' ? step('Send for review', async () => { await ref.update({ status: 'ready_for_review', updated: nowIso() }); await log(`${m}.review`, d.id); }, 'primary') : null,
         manager() && d.status === 'ready_for_review' ? step('Approve this exact version', async () => {
@@ -752,18 +846,22 @@
           if (url && !/^https:\/\/\S+$/.test(url)) throw new Error('Use an https:// link or leave it empty.');
           await ref.update({ status: 'done', done: { by: S.me, at: nowIso(), url: url || null }, updated: nowIso() }); await log(`${m}.done`, d.id);
         }) : null,
+        manager() && m === 'listing' && d.status === 'done' && !d.done?.sold_at ? step('Mark sold', async () => { await ref.update({ done: { ...d.done, sold_at: nowIso(), sold_by: S.me }, updated: nowIso() }); await log('listing.sold', d.id); }) : null,
         manager() && !['done', 'cancelled'].includes(d.status) ? step('Cancel', async () => { if (await confirmBox('Cancel this item?', '', 'Cancel item', true)) { await ref.update({ status: 'cancelled', updated: nowIso() }); await log(`${m}.cancel`, d.id); } }, 'danger') : null),
       h('div', { class: 'card' }, h('div', { class: 'article-body' }, plain)),
       m === 'listing' ? h('div', { class: 'card' }, h('h2', {}, 'Buyer reply templates'), [
         `Hi! Yes, "${x.title}" is still available. When would suit you to see it?`,
         `Thanks for your offer. The price is ${x.price ? `$${x.price}` : 'as listed'}. Let me check and get back to you.`,
-        `Great, which day and time works for pickup?${x.pickup ? ` ${x.pickup}.` : ''}`,
+        `Great, which day and time works for you to pick it up?${x.pickup ? ` It is at: ${x.pickup}.` : ''}`,
+        x.delivery ? `Delivery: ${x.delivery}. Would you like that?` : 'Sorry, this item is pickup only.',
       ].map((t) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, t), h('button', { onclick: () => navigator.clipboard?.writeText(t).catch(() => {}) }, 'Copy')))) : null);
   }
   function postPlan(main) {
     if (!manager()) { add(main, notice('info', 'Only managers plan posts.')); return; }
     const start = h('input', { type: 'date', id: 'ps', value: plusDays(1) });
     const time = h('input', { type: 'time', id: 'pt', value: '10:00' });
+    const tzIn = h('input', { id: 'ptz', value: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const camp = h('input', { id: 'pcm', value: '7-day plan' });
     const chans = {};
     const rows = Array.from({ length: 7 }, (_, i) => ({ ta: h('textarea', { 'aria-label': `Day ${i + 1}` }), tags: h('input', { 'aria-label': `Day ${i + 1} hashtags` }) }));
     const brief = h('textarea', { id: 'pb', placeholder: 'e.g. A week of posts for our winter insulation sale, friendly tone, mention free measuring' });
@@ -781,14 +879,14 @@
       for (const [i, r] of rows.entries()) {
         if (!r.ta.value.trim()) continue;
         const dt = new Date(`${start.value}T12:00`); dt.setDate(dt.getDate() + i);
-        await S.db.collection('drafts').add({ module: 'post', title: r.ta.value.trim().slice(0, 80), data: { channels, text: r.ta.value.trim(), hashtags: r.tags.value.trim(), when: `${dt.toLocaleDateString('en-CA')}T${time.value}`, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, campaign: '7-day plan' },
+        await S.db.collection('drafts').add({ module: 'post', title: r.ta.value.trim().slice(0, 80), data: { channels, text: r.ta.value.trim(), hashtags: r.tags.value.trim(), when: `${dt.toLocaleDateString('en-CA')}T${time.value}`, tz: tzIn.value.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone, campaign: camp.value.trim() || '7-day plan' },
           status: 'draft', approval: null, done: null, by: S.me, created: nowIso(), updated: nowIso() });
       }
       await log('post.plan');
       go('posts');
     }));
     add(main, h('h1', {}, '7-day plan'), h('div', { class: 'card command' }, h('label', { for: 'pb' }, 'What is the week about? Type or speak'), brief, voice(brief), h('div', { class: 'row' }, ai), out),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ps' }, 'First day'), start), h('div', {}, h('label', { for: 'pt' }, 'Time each day'), time)),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ps' }, 'First day'), start), h('div', {}, h('label', { for: 'pt' }, 'Time each day'), time), h('div', {}, h('label', { for: 'ptz' }, 'Time zone'), tzIn), h('div', {}, h('label', { for: 'pcm' }, 'Campaign'), camp)),
         h('div', { class: 'row' }, CHANNELS.map((c) => { chans[c] = h('input', { type: 'checkbox', id: `pc_${c}`, checked: ['Facebook Page', 'Instagram'].includes(c) }); return h('label', { class: 'row', for: `pc_${c}` }, chans[c], c); }))),
       rows.map((r, i) => h('div', { class: 'card' }, h('strong', {}, `Day ${i + 1}`), r.ta, voice(r.ta), r.tags)), h('div', { class: 'row' }, saveBtn));
   }
@@ -805,6 +903,17 @@
   function viewActivity(main) {
     add(main, h('h1', {}, 'Activity'), S.activity.length ? h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, ['When', 'Who', 'What'].map((x) => h('th', {}, x)))),
       h('tbody', {}, S.activity.map((a) => h('tr', {}, h('td', {}, new Date(a.at).toLocaleString('en-CA')), h('td', {}, nameOf(a.by)), h('td', {}, a.action))))) : h('div', { class: 'card empty' }, 'No activity yet.'));
+  }
+
+  // ---------- Connections: only the customer's own accounts ----------
+  function viewConnections(main) {
+    const row = (name, ok, state, how) => h('tr', {}, h('td', {}, name), h('td', {}, h('span', { class: `badge ${ok ? 'paid' : 'planned'}` }, state)), h('td', { class: 'hint' }, how));
+    add(main, h('h1', {}, 'Connections'), h('p', { class: 'sub-title' }, 'Only your own accounts, connected in your own Claude (Settings → Connectors). Nothing from the seller is connected.'),
+      h('table', { class: 'stack' }, h('thead', {}, h('tr', {}, ['Service', 'State', 'How it is used'].map((x) => h('th', {}, x)))), h('tbody', {},
+        row('Gmail (Email Desk)', !!S.mcp, S.mcp ? 'Available here' : 'Not available in this view', 'Approved emails become drafts in your Gmail with one click. Social Desk never sends.'),
+        row('WordPress (Website)', false, 'Through Claude chat', 'Approved articles: ask Claude in chat "Social Desk: publish the approved article …" with your WordPress connector, or publish by hand.'),
+        row('Buffer (Posts)', false, 'Through Claude chat', 'Connect Buffer in your Claude; then ask Claude in chat to queue the approved posts. Until then you post by hand.'),
+        row('Video files', false, 'Through Claude chat', 'Attach the video in a Claude chat with the approved cut list; Claude renders the MP4 and keeps your original.'))));
   }
   function viewSettings(main) {
     const admin = ['owner', 'admin'].includes(S.role);
@@ -845,7 +954,35 @@
       admin ? h('div', { class: 'card' }, h('h2', {}, 'Logo'), s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Current logo', height: '50' }) : h('p', { class: 'hint' }, 'No logo yet.'), h('div', { class: 'row' }, logo, logoBtn)) : null,
       h('div', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'hint' }, 'Share this page with colleagues in your Claude organization (Share button, as Contributor), then give them a role here. Staff see only their own tasks in this app. People outside your Claude organization cannot use voice, Claude help or Gmail here.'),
         memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'), admin && S.user?.search ? [h('label', { for: 'pk' }, 'Add a person'), pick, hits] : null),
-      h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Ask Claude "Social Desk: export my data" to get a full copy.')));
+      admin ? numberingCard() : null,
+      h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Download every quote, invoice, payment, task, draft and setting as JSON.'),
+        S.role === 'owner' ? h('div', { class: 'row' }, exportBtn()) : null));
+  }
+  function exportBtn() {
+    const b = h('button', {}, 'Export company data');
+    b.addEventListener('click', busy(b, async () => {
+      if (!S.dl) { toast('warn', 'Downloads are not available in this view.'); return; }
+      const { logo, ...company } = S.settings;
+      const data = { exported_at: nowIso(), company, members: S.members, documents: S.docs, tasks: S.tasks, drafts: S.drafts, activity: S.activity };
+      await S.dl.save({ filename: `social-desk-export-${today()}.json`, data: new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }) }).catch((e) => toast('error', e.message ?? 'Download refused.'));
+      await log('data.export');
+    }));
+    return b;
+  }
+  function numberingCard() {
+    const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices'), h('option', { value: 'quote' }, 'Quotes'));
+    const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
+    const start = h('input', { id: 'sn', placeholder: 'e.g. 120', inputmode: 'numeric' });
+    const so = h('div');
+    const b = h('button', {}, 'Set next number');
+    b.addEventListener('click', busy(b, async () => {
+      if (!/^\d{4}$/.test(year.value) || !/^\d{1,6}$/.test(start.value) || Number(start.value) < 1) { so.replaceChildren(notice('error', 'Enter a year (4 digits) and a whole number from 1.')); return; }
+      await S.db.doc(`counters/${kind.value}-${year.value}`).set({ next: Number(start.value) });
+      await log('sequence.set', null, { kind: kind.value, year: year.value, start: Number(start.value) });
+      so.replaceChildren(notice('ok', 'Saved. Numbers already used are skipped automatically.'));
+    }));
+    return h('div', { class: 'card' }, h('h2', {}, 'Continue your numbering'), h('p', { class: 'hint' }, 'Moving from another system? Set the next number so your sequence continues.'),
+      h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'sk' }, 'Document type'), kind), h('div', {}, h('label', { for: 'sy' }, 'Year'), year), h('div', {}, h('label', { for: 'sn' }, 'Next number'), start)), so, h('div', { class: 'row' }, b));
   }
 
 
