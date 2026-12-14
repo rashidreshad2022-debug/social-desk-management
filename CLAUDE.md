@@ -6,3 +6,5 @@
 - `vendor/billing/` and `vendor/dashboards/billing.html` are copies from the original Social Desk. Change them only deliberately and keep their tests passing.
 - Before every commit: `npm test` must pass. Do not commit databases, `.env` files, tokens or customer data.
 - Work on a feature branch and open a pull request into `main`; do not deploy to production without the owner's go-ahead.
+- Every command box in every module must offer both typing and voice (`voice(field)` in public/app.js, public/voice.js). Voice only fills the box for review; it never saves, sends or publishes.
+- Status labels must stay honest: drafts done by hand are recorded as done by hand, never as sent/posted by Social Desk.

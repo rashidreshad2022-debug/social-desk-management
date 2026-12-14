@@ -6,20 +6,36 @@ Standalone, customer-owned edition of Social Desk, built and maintained with Cla
 
 A customer-owned web workspace. Each customer opens a one-time activation link, creates their own account and company, and works in the browser on desktop or phone. They never use the seller's ChatGPT, Gmail, Buffer or GitHub.
 
-**Working now:** login, multiple companies, roles and invitations, **Quotes & Invoices** (Chat + Dashboard, PDF with logo), **Team Work Center** (Quick Assign, employee tasks, approve/return, files, weekly report), **Website Content Management** (WordPress: connect, section allow-list, drafts, approval, send) and a shared **Approvals** page.
-**Planned:** Email Desk, Posts & Scheduling, Marketplace and Video (Phase 3). WordPress sending is tested against a simulated site only until it is tried on a real test site. These are shown in the menu as *Planned*. They are not mock features.
+**All seven modules work in this edition**, each with typing **and** voice input:
+
+| Module | Working now | Still needs your accounts |
+|---|---|---|
+| Quotes & Invoices | Chat + Dashboard, PDF with logo, numbering, payments | — |
+| Team Work Center | Quick Assign, employee tasks, approve/return, files, weekly report | — |
+| Website Content Management | WordPress connect, section allow-list, drafts, approval, send | test on a real WordPress site |
+| Email Desk | drafts, review, approval, open in your mail app | Gmail connection (Google Cloud app) |
+| Posts & Scheduling | drafts, 7-day plan, calendar, DST-safe times, approval | Buffer connection |
+| Marketplace | listing drafts, defects kept, buyer reply templates, sold | — (no automation by design) |
+| Video Editing | upload, real pause detection, cut list by typing/voice, render MP4 | — (filler words not detected yet) |
+
+Optional AI drafting (emails, posts, 7-day plans, listings) uses the Claude API when `SD_ANTHROPIC_API_KEY` is set; without it, people write the text themselves.
+
+### Typing and voice
+
+Every command box has a **🎤 Speak** button. It has a language choice: English, or Dari/Farsi. The words appear in the box, the person checks and corrects them, and only then continues. Voice never sends or saves anything by itself. It uses the browser's own speech recognition (Chrome, Edge, Safari on Mac and iPhone). Where a browser has none, the box says to use the keyboard's microphone key instead. Social Desk does not record or store audio.
 
 ## Requirements
 
 - Node.js 22.5 or newer. No npm packages are needed.
-- Python 3.11+ with `reportlab` and `Pillow`. Add `pymupdf` if you want the optional signature fields on PDFs.
+- Python 3.11+ with `reportlab` and `Pillow`.
+- FFmpeg and FFprobe for Video Editing. Add `pymupdf` if you want the optional signature fields on PDFs.
 - Nothing else: the PDF renderer is included in `vendor/billing/` (copied from the original Social Desk). `SD_BILLING_DIR` can point elsewhere.
 
 ## Run locally (fictional data)
 
 ```bash
 cd social-desk-management
-npm test                                  # end-to-end tests (23)
+npm test                                  # end-to-end tests (29; needs ffmpeg)
 SD_DB_FILE=./demo.db npm start            # http://127.0.0.1:8080
 SD_DB_FILE=./demo.db node cli.mjs activation --email you@example.com --workspace "Demo"
 ```
@@ -39,6 +55,10 @@ Open the printed link and choose a password. Then:
 | `SD_SECURE_COOKIES` | Set `1` behind HTTPS | off |
 | `SD_PYTHON` | Python executable | `python3` |
 | `SD_BILLING_DIR` | Path to `billing.py` | `vendor/billing` |
+| `SD_DATA_DIR` | Folder for uploaded videos and exports (persistent disk) | `./data` |
+| `SD_RENDER_SLOTS` | Videos rendered at the same time | `1` |
+| `SD_ANTHROPIC_API_KEY` | Optional: switches on AI drafting (Claude API) | off |
+| `SD_AI_MODEL` | Model for AI drafting | `claude-sonnet-5-5` |
 | `SD_SECRET_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts website passwords. Keep it safe; losing it means reconnecting sites | none (connecting sites is refused) |
 
 ## Selling to a customer (seller steps)

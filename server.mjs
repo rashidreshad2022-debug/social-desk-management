@@ -7,9 +7,14 @@ import * as billing from './lib/billing.mjs';
 import { computeTotals } from './lib/money.mjs';
 import * as team from './lib/team.mjs';
 import * as website from './lib/website.mjs';
+import * as drafts from './lib/drafts.mjs';
+import * as video from './lib/video.mjs';
+import * as ai from './lib/ai.mjs';
+import { createReadStream } from 'node:fs';
+import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js' };
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -17,10 +22,10 @@ const MODULES = [
   { key: 'billing', name: 'Quotes & Invoices', state: 'live', phase: 1 },
   { key: 'team', name: 'Team Work Center', state: 'live', phase: 2 },
   { key: 'website', name: 'Website Content Management', state: 'live', phase: 2 },
-  { key: 'email', name: 'Email Desk', state: 'planned', phase: 3 },
-  { key: 'posts', name: 'Posts & Scheduling', state: 'planned', phase: 3 },
-  { key: 'marketplace', name: 'Marketplace', state: 'planned', phase: 3 },
-  { key: 'video', name: 'Video Editing', state: 'planned', phase: 3 },
+  { key: 'email', name: 'Email Desk', state: 'live', phase: 3, note: 'Drafts and approval. Sending is from your own mail app until Gmail is connected.' },
+  { key: 'posts', name: 'Posts & Scheduling', state: 'live', phase: 3, note: 'Drafts, plan and calendar. Posting is by hand until Buffer is connected.' },
+  { key: 'marketplace', name: 'Marketplace', state: 'live', phase: 3, note: 'Listing drafts and reply templates. You list by hand.' },
+  { key: 'video', name: 'Video Editing', state: 'live', phase: 3, note: 'Upload, pause cuts, render. Filler-word detection not included yet.' },
 ];
 
 class HttpError extends Error {
@@ -48,6 +53,9 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   const db = openDb(dbFile);
   db.exec(team.TEAM_SCHEMA);
   db.exec(website.WEBSITE_SCHEMA);
+  db.exec(drafts.DRAFTS_SCHEMA);
+  db.exec(video.VIDEO_SCHEMA);
+  video.markInterrupted(db);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
   const membership = (userId, companyId) => db.prepare(`SELECT m.role, c.*, w.licence_status, w.licence_expires_at, w.owner_user_id
@@ -85,7 +93,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 15_000_000 : 300_000);
+    const json = req.method === 'GET' || path.endsWith('/videos/upload') ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 15_000_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -160,6 +168,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       });
       return send(201, { id: cid });
     }
+    if (path === '/api/ai' && req.method === 'GET') return send(200, { configured: ai.aiConfigured() });
     if (path === '/api/preview-totals' && req.method === 'POST') {
       try { return send(200, computeTotals(json.items, { kind: json.kind })); } catch (e) { return send(200, { error: e.message }); }
     }
@@ -328,6 +337,63 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (req.method === 'POST' && step === 'submit') { await website.submit(db, { ...args, fetcher }); return send(200, website.present(db, website.getArticle(db, cid, articleId))); }
       if (req.method === 'POST' && step === 'cancel') { website.cancelArticle(db, args); return send(200, { ok: true }); }
     }
+    // ---- AI drafting (optional, server key) ----
+    if (sub === '/ai/draft' && req.method === 'POST') {
+      need(WRITE);
+      const ctxText = `${company.legal_name}${company.trading_name ? ` (${company.trading_name})` : ''}, ${company.address}`;
+      const out = await ai.draft(json.kind, { brief: json.brief, context: ctxText }, fetcher);
+      audit(db, { company: cid, user: user.id, action: 'ai.draft', detail: { kind: json.kind } });
+      return send(200, out);
+    }
+    // ---- Email Desk, Posts & Scheduling, Marketplace (shared draft workflow) ----
+    const dm = sub.match(/^\/drafts\/(email|post|listing)(?:\/([0-9a-f-]{36})(?:\/(review|approve|done|cancel|sold))?)?$/);
+    if (dm) {
+      const [, module, draftId, action] = dm;
+      need([...WRITE, 'viewer']);
+      const args = { companyId: cid, user, role: company.role, module };
+      if (!draftId && req.method === 'GET') return send(200, drafts.list(db, cid, module, { status: url.searchParams.get('status') ?? '', q: url.searchParams.get('q') ?? '' }));
+      if (!draftId && req.method === 'POST') return send(201, { id: drafts.create(db, { ...args, input: json }) });
+      if (draftId && !action && req.method === 'GET') return send(200, drafts.present(db, drafts.get(db, cid, module, draftId)));
+      if (draftId && !action && req.method === 'PUT') { drafts.update(db, { ...args, draftId, input: json }); return send(200, { ok: true }); }
+      if (draftId && action && req.method === 'POST') { drafts.step(db, { ...args, draftId, action, version: json.version, done: json.done }); return send(200, { ok: true }); }
+    }
+    if (sub === '/channels' && req.method === 'GET') return send(200, { channels: drafts.CHANNELS, conditions: drafts.CONDITIONS });
+    // ---- Video Editing ----
+    if (sub === '/videos' && req.method === 'GET') { need([...WRITE, 'viewer']); return send(200, { limits: video.LIMITS, videos: db.prepare('SELECT * FROM videos WHERE company_id = ? ORDER BY created_at DESC').all(cid).map(video.present) }); }
+    if (sub === '/videos/upload' && req.method === 'POST') {
+      if (req.headers['x-csrf-token'] !== user.csrf) throw new HttpError(403, 'Session check failed.');
+      const vid = await video.upload(db, { companyId: cid, user, role: company.role, name: url.searchParams.get('name'), type: String(req.headers['content-type'] ?? '').split(';')[0], stream: req, length: Number(req.headers['content-length']) });
+      video.analyse(db, cid, vid);
+      return send(201, { id: vid });
+    }
+    const vm = sub.match(/^\/videos\/([0-9a-f-]{36})(?:\/(cuts|approve|render|cancel|download|original))?$/);
+    if (vm) {
+      const [, vid, action = ''] = vm;
+      need([...WRITE, 'viewer']);
+      const args = { companyId: cid, user, role: company.role, vid };
+      if (!action && req.method === 'GET') return send(200, video.present(video.getVideo(db, cid, vid)));
+      if (!action && req.method === 'DELETE') { await video.remove(db, args); return send(200, { ok: true }); }
+      if (action === 'cuts' && req.method === 'PUT') { video.saveCuts(db, { ...args, cuts: json.cuts, version: json.version }); return send(200, { ok: true }); }
+      if (action === 'approve' && req.method === 'POST') { video.approveCuts(db, { ...args, version: json.version }); return send(200, { ok: true }); }
+      if (action === 'render' && req.method === 'POST') { video.render(db, args); return send(202, { ok: true }); }
+      if (action === 'cancel' && req.method === 'POST') { video.cancel(db, args); return send(200, { ok: true }); }
+      if ((action === 'download' || action === 'original') && req.method === 'GET') {
+        const f = action === 'download' ? video.outputPath(db, cid, vid) : video.originalPath(db, cid, vid);
+        const size = (await fstat(f.path)).size;
+        const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+        const headers = { 'Content-Type': f.type ?? 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
+          ...(action === 'download' ? { 'Content-Disposition': `attachment; filename="${encodeURIComponent(f.name)}"` } : {}) };
+        if (range) {
+          const start = range[1] ? Number(range[1]) : size - Number(range[2]);
+          const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+          if (!(start >= 0 && start <= end)) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+          return createReadStream(f.path, { start, end }).pipe(res);
+        }
+        res.writeHead(200, { ...headers, 'Content-Length': size });
+        return createReadStream(f.path).pipe(res);
+      }
+    }
     // ---- Approvals: everything waiting for a person's decision, across modules ----
     if (sub === '/approvals' && req.method === 'GET') {
       need(WRITE);
@@ -336,6 +402,9 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
         articles_approved_not_sent: website.listArticles(db, cid, { status: 'approved' }),
         articles_uncertain: website.listArticles(db, cid, { status: 'uncertain' }),
         tasks_awaiting_approval: team.listTasks(db, cid, user, company.role, { status: 'awaiting_approval' }),
+        drafts_to_review: ['email', 'post', 'listing'].flatMap((m) => drafts.list(db, cid, m, { status: 'ready_for_review' })),
+        drafts_approved: ['email', 'post', 'listing'].flatMap((m) => drafts.list(db, cid, m, { status: 'approved' })),
+        videos_to_approve: db.prepare(`SELECT * FROM videos WHERE company_id = ? AND status = 'ready' AND cuts_json != '[]'`).all(cid).map(video.present),
       });
     }
     if (sub === '/sequences' && req.method === 'PUT') {
@@ -378,7 +447,8 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; object-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
       await handle(req, res);
     } catch (e) {

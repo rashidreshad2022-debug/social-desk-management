@@ -19,6 +19,7 @@
     for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
     return el;
   }
+  const voice = (field, label) => (window.SocialDeskVoice ? window.SocialDeskVoice.attach(field, { label }) : null);
   const add = (el, ...kids) => el.append(...kids.flat().filter((k) => k != null && k !== false));
   const money = (c) => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const today = () => new Date().toLocaleDateString('en-CA');
@@ -115,8 +116,8 @@
   const NAV = [
     ['home', 'Home'],
     ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard']]],
-    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk'],
-    ['posts', 'Posts & Scheduling'], ['marketplace', 'Marketplace'], ['video', 'Video Editing'],
+    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
+    ['posts', 'Posts & Scheduling', [['new', 'New post'], ['plan', '7-day plan'], ['', 'Calendar']]], ['marketplace', 'Marketplace', [['new', 'New listing'], ['', 'Listings']]], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
 
@@ -128,13 +129,13 @@
     const links = [];
     for (const [key, label, subs] of NAV) {
       if (key === '|') { links.push(h('div', { class: 'group' }, label)); continue; }
-      if (['billing', 'website', 'approvals'].includes(key) && company.role === 'staff') continue;
+      if (['billing', 'website', 'approvals', 'email', 'posts', 'marketplace', 'video'].includes(key) && company.role === 'staff') continue;
       const planned = modState[key]?.state === 'planned';
       links.push(h('a', { href: `#/c/${company.id}/${key}`, 'aria-current': r.module === key && !subs ? 'page' : null, onclick: () => { navOpen = false; } },
         label, planned ? h('span', { class: 'tag' }, `Phase ${modState[key].phase}`) : null));
       for (const [s, sl] of subs ?? []) {
         if (company.role === 'staff' && key === 'team' && ['assign', 'report'].includes(s)) continue;
-        links.push(h('a', { class: 'sub', href: `#/c/${company.id}/${key}${s ? '/' + s : ''}`, 'aria-current': r.module === key && (r.sub === s || (s === '' && ['doc', 'task', 'article'].includes(r.sub))) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
+        links.push(h('a', { class: 'sub', href: `#/c/${company.id}/${key}${s ? '/' + s : ''}`, 'aria-current': r.module === key && (r.sub === s || (s === '' && ['doc', 'task', 'article', 'item'].includes(r.sub))) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
       }
     }
     const switcher = h('select', { 'aria-label': 'Active company', onchange: (e) => go(e.target.value, r.module) },
@@ -147,7 +148,7 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, team: viewTeam, website: viewWebsite, approvals: viewApprovals, connections: viewConnections, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, website: viewWebsite, email: (c) => viewDrafts(c, 'email'), posts: (c) => viewDrafts(c, 'post'), marketplace: (c) => viewDrafts(c, 'listing'), video: viewVideo, approvals: viewApprovals, connections: viewConnections, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
@@ -163,7 +164,7 @@
       staff ? null : h('h2', {}, 'Recent quotes & invoices'), staff ? null : docTable(company, s.recent),
       h('h2', {}, 'Modules'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'Status in this app'))),
         h('tbody', {}, me.modules.map((m) => h('tr', {}, h('td', {}, h('a', { href: `#/c/${company.id}/${m.key}` }, m.name)),
-          h('td', {}, h('span', { class: `badge ${m.state}` }, m.state === 'live' ? 'Working' : `Planned · Phase ${m.phase}`)))))));
+          h('td', {}, h('span', { class: `badge ${m.state}` }, m.state === 'live' ? 'Working' : `Planned · Phase ${m.phase}`), m.note ? h('div', { class: 'hint' }, m.note) : null))))));
   }
   const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
 
@@ -212,8 +213,8 @@
       go(company.id, 'billing', 'new');
     });
     add(main, h('h1', {}, 'Quotes & Invoices · Chat'),
-      h('p', { class: 'sub-title' }, 'Type or dictate (with your device keyboard) what you need. Social Desk fills the form; nothing is guessed, missing details are marked for you.'),
-      h('div', { class: 'card' }, h('label', { for: 'instr' }, 'Your request (English or Dari)'), ta, h('div', { class: 'row' }, btn, h('span', { class: 'hint' }, 'Nothing is saved until you press Save draft.')), out));
+      h('p', { class: 'sub-title' }, 'Type or speak what you need. Social Desk fills the form; nothing is guessed, missing details are marked for you.'),
+      h('div', { class: 'card' }, h('label', { for: 'instr' }, 'Your request (English or Dari) — type or speak'), ta, voice(ta, 'Speak'), h('div', { class: 'row' }, btn, h('span', { class: 'hint' }, 'Nothing is saved until you press Save draft.')), out));
     ta.focus();
   }
 
@@ -507,7 +508,7 @@
     add(main, h('h1', {}, 'Quick Assign'),
       h('p', { class: 'sub-title' }, 'Type or dictate who should do what, and by when. Check the form, then assign. Nothing is sent to anyone: the person sees it when they sign in.'),
       members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null,
-      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Your instruction'), ta, h('div', { class: 'row' }, fill)),
+      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Your instruction — type or speak'), ta, voice(ta, 'Speak'), h('div', { class: 'row' }, fill)),
       h('div', { class: 'card' }, h('div', { class: 'grid2' }, wPerson, wDue, h('div', { class: 'full' }, wTitle), wrap(project, 'Project'), h('div', {}),
         h('div', { class: 'full' }, wrap(notes, 'Notes for the person'))), out, h('div', { class: 'row' }, save)));
     ta.focus();
@@ -554,7 +555,7 @@
       h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
       t.notes ? h('div', { class: 'card' }, t.notes) : null,
       out, h('div', { class: 'row' }, actions),
-      company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message'), msg, h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
+      company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message — type or speak'), msg, voice(msg, 'Speak'), h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
         h('p', { class: 'hint' }, 'Files: PDF, image, text or a voice recording you made (up to 10 MB). Recording inside the app is not offered yet; use your phone\'s recorder and attach the file.')) : null,
       t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`)))) : null,
       h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'), h('td', {}, e.kind), h('td', {}, e.text)))))));
@@ -677,7 +678,7 @@
     add(main, h('h1', {}, a ? 'Edit article' : 'New Article'),
       a?.approval ? notice('warn', 'Saving changes cancels the current approval. It must be approved again.') : null,
       h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'as' }, 'Website'), siteSel), h('div', {}, h('label', { for: 'ac' }, 'Section'), secSel), h('div', { class: 'full' }, h('label', { for: 'am' }, 'What should happen after approval'), mode)),
-        h('label', { for: 'at' }, 'Title *'), title, h('label', { for: 'ab' }, 'Article text *'), body,
+        h('label', { for: 'at' }, 'Title *'), title, voice(title, 'Speak title'), h('label', { for: 'ab' }, 'Article text * — type or speak'), body, voice(body, 'Speak'),
         h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ae' }, 'Excerpt (kept here; not sent yet)'), excerpt), h('div', {}, h('label', { for: 'ag' }, 'Tags (kept here; not sent yet)'), tags),
           h('div', {}, h('label', { for: 'ai' }, a?.has_image ? 'Replace image (optional)' : 'Image (optional, PNG/JPEG up to 4 MB)'), img), h('div', {}, h('label', { for: 'aa' }, 'Image alt text'), alt)),
         h('label', { class: 'row', for: 'ar' }, rights, 'I own this image or have the right to use it on this site'),
@@ -718,6 +719,301 @@
       h('div', { class: 'card' }, h('div', { class: 'article-body' }, a.body)));
   }
 
+  // ---------- Email Desk, Posts & Scheduling, Marketplace ----------
+  const MOD = {
+    email: { route: 'email', name: 'Email Desk', one: 'email', aiKind: 'email', briefHint: 'e.g. Reply to Harbour Home: measurements are booked for Tuesday 10am, ask them to clear the windowsills',
+      doneLabel: 'I sent it from my mail app', doneHelp: 'Gmail is not connected yet, so Social Desk does not send. Open it in your mail app, check, send, then record it here.' },
+    post: { route: 'posts', name: 'Posts & Scheduling', one: 'post', aiKind: 'post', briefHint: 'e.g. Winter sale: 15% off window insulation kits until Jan 10, Toronto store only',
+      doneLabel: 'I posted it', doneHelp: 'Buffer is not connected yet, so Social Desk does not post. Copy the text, post it in the platform at the planned time, then record the link here.' },
+    listing: { route: 'marketplace', name: 'Marketplace', one: 'listing', aiKind: 'listing', briefHint: 'e.g. Used oak window frame 90x120 cm, small scratch on left side, $120, pickup in Scarborough',
+      doneLabel: 'I listed it', doneHelp: 'Social Desk never posts on Marketplace. Copy the listing, post it yourself with your real photos, then paste the link here.' },
+  };
+  const D_LABEL = { draft: 'Draft', ready_for_review: 'Ready for review', approved: 'Approved — do it now', done: 'Done', cancelled: 'Cancelled' };
+  const D_BADGE = { draft: 'draft', ready_for_review: 'overdue', approved: 'issued', done: 'paid', cancelled: 'planned' };
+  const whenText = (d) => (d.data.scheduled_local ? `${d.data.scheduled_local.replace('T', ' ')} ${d.data.timezone}${d.data.ambiguous_time ? ' (first of two — clocks change)' : ''}` : '—');
+  function draftTable(company, rows, showModule) {
+    if (!rows?.length) return h('div', { class: 'card empty' }, 'Nothing here.');
+    return h('table', {}, h('thead', {}, h('tr', {}, [showModule ? 'Module' : null, 'Title', 'Detail', 'Status', 'Updated'].filter(Boolean).map((x) => h('th', {}, x)))),
+      h('tbody', {}, rows.map((d) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(company.id, MOD[d.module].route, 'item', d.id), onkeydown: (e) => { if (e.key === 'Enter') go(company.id, MOD[d.module].route, 'item', d.id); } },
+        showModule ? h('td', {}, MOD[d.module].name) : null, h('td', {}, d.title),
+        h('td', {}, d.module === 'email' ? `To ${d.data.to.join(', ')}` : d.module === 'post' ? `${d.data.channels.join(', ')} · ${whenText(d)}` : [d.data.price ? `$${d.data.price}` : 'no price', d.data.condition].filter(Boolean).join(' · ')),
+        h('td', {}, h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status]), d.done?.sold_at ? h('span', { class: 'badge paid' }, ' sold') : null), h('td', {}, d.updated_at.slice(0, 10))))));
+  }
+
+  async function viewDrafts(ctx, module) {
+    const { company, main, r } = ctx;
+    if (company.role === 'staff') { add(main, notice('info', `Your role does not include ${MOD[module].name}.`)); return; }
+    if (r.sub === 'new') return draftEditor(ctx, module, null);
+    if (r.sub === 'plan' && module === 'post') return postPlan(ctx);
+    if (r.sub === 'item' && r.id) return draftItem(ctx, module);
+    const m = MOD[module];
+    const status = h('select', { 'aria-label': 'Status' }, h('option', { value: '' }, 'All'), Object.entries(D_LABEL).map(([v, l]) => h('option', { value: v }, l)));
+    const q = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search' });
+    const list = h('div');
+    const load = async () => {
+      const rows = await api(`/api/companies/${company.id}/drafts/${module}?status=${status.value}&q=${encodeURIComponent(q.value)}`);
+      if (module !== 'post') return list.replaceChildren(draftTable(company, rows));
+      // Calendar: scheduled posts grouped by day (in each post's own time zone), then unscheduled.
+      const byDay = new Map();
+      for (const d of rows) { const k = d.data.scheduled_local ? d.data.scheduled_local.slice(0, 10) : 'Not scheduled'; byDay.set(k, [...(byDay.get(k) ?? []), d]); }
+      list.replaceChildren(...[...byDay].map(([day, items]) => h('div', {}, h('h2', {}, day === 'Not scheduled' ? day : new Date(`${day}T12:00`).toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })), draftTable(company, items))));
+      if (!rows.length) list.replaceChildren(draftTable(company, []));
+    };
+    status.addEventListener('change', load); q.addEventListener('input', load);
+    add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, m.name), h('p', { class: 'sub-title' }, m.doneHelp)), h('div', { class: 'spacer' }),
+      company.role !== 'viewer' ? h('button', { class: 'primary', onclick: () => go(company.id, m.route, 'new') }, `New ${m.one}`) : null),
+    h('div', { class: 'row card' }, h('div', { class: 'spacer' }, q), status), list);
+    await load();
+  }
+
+  // The composer at the top of every editor: type or speak a brief; AI drafts it if switched on.
+  async function composer(kind, hint, onDraft) {
+    const cfg = await api('/api/ai').catch(() => ({ configured: false }));
+    const brief = h('textarea', { id: 'brief', placeholder: hint });
+    const out = h('div');
+    const btn = h('button', { class: 'primary' }, cfg.configured ? 'Draft it for me' : 'Use as starting text');
+    btn.addEventListener('click', busy(btn, async () => {
+      if (!brief.value.trim()) { out.replaceChildren(notice('warn', 'Type or speak what you need first.')); return; }
+      if (!cfg.configured) { onDraft(null, brief.value); out.replaceChildren(notice('info', 'Placed in the form. AI drafting is not switched on for this workspace, so finish the text yourself.')); return; }
+      out.replaceChildren(notice('info', 'Drafting…'));
+      try { onDraft(await api(`/api/companies/${route().company}/ai/draft`, { method: 'POST', body: { kind, brief: brief.value } }), brief.value); out.replaceChildren(notice('ok', 'Draft placed in the form. Check every detail, especially anything marked [CHECK].')); }
+      catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    return h('div', { class: 'card' }, h('label', { for: 'brief' }, 'Tell Social Desk what you need — type or speak'), brief, voice(brief, 'Speak'), h('div', { class: 'row' }, btn), out);
+  }
+
+  async function draftEditor({ company, main }, module, d) {
+    const m = MOD[module];
+    const meta = await api(`/api/companies/${company.id}/channels`);
+    const v = d?.data ?? {};
+    const F = {};
+    const field = (k, label, opts = {}) => {
+      F[k] = opts.textarea ? h('textarea', { id: `f_${k}`, value: opts.value ?? v[k] ?? '' }) : opts.select ? h('select', { id: `f_${k}` }, h('option', { value: '' }, 'Choose…'), opts.select.map((o) => h('option', { value: o, selected: (v[k] ?? opts.value) === o }, o))) : h('input', { id: `f_${k}`, value: opts.value ?? v[k] ?? '', type: opts.type ?? 'text', placeholder: opts.placeholder ?? '' });
+      return h('div', { class: opts.full ? 'full' : '' }, h('label', { for: `f_${k}` }, label), F[k], opts.voice ? voice(F[k], 'Speak') : null);
+    };
+    let fields;
+    const chans = {};
+    if (module === 'email') {
+      fields = [field('to', 'To * (comma between addresses)', { value: (v.to ?? []).join(', ') }), field('cc', 'Cc', { value: (v.cc ?? []).join(', ') }), field('bcc', 'Bcc', { value: (v.bcc ?? []).join(', ') }),
+        field('from_note', 'Send from (your address)', { placeholder: 'e.g. office@yourcompany.ca' }), field('subject', 'Subject *', { full: true, voice: true }), field('body', 'Message *', { textarea: true, full: true, voice: true })];
+    } else if (module === 'post') {
+      const box = h('div', { class: 'row full' }, meta.channels.map((c) => { chans[c] = h('input', { type: 'checkbox', id: `ch_${c}`, checked: (v.channels ?? []).includes(c) }); return h('label', { class: 'row', for: `ch_${c}` }, chans[c], c); }));
+      fields = [h('div', { class: 'full' }, h('label', {}, 'Channels *'), box), field('text', 'Post text *', { textarea: true, full: true, voice: true }), field('hashtags', 'Hashtags'), field('campaign', 'Campaign'),
+        field('scheduled_local', 'Planned date and time', { type: 'datetime-local' }), field('timezone', 'Time zone', { value: v.timezone ?? 'America/Toronto' }), field('image_brief', 'Image idea (for you or a designer)', { textarea: true, full: true, voice: true })];
+    } else {
+      fields = [field('title', 'Title *', { full: true, voice: true }), field('price', 'Price (CAD)', { placeholder: '120.00' }), field('condition', 'Condition', { select: meta.conditions }), field('category', 'Category'), field('quantity', 'Quantity'),
+        field('description', 'Description * (only true facts)', { textarea: true, full: true, voice: true }), field('defects', 'Known defects (shown to buyers)', { textarea: true, full: true, voice: true }), field('pickup', 'Pickup'), field('delivery', 'Delivery')];
+    }
+    const read = () => {
+      const o = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value]));
+      if (module === 'post') o.channels = Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n);
+      return { ...o, version: d?.version };
+    };
+    const comp = await composer(m.aiKind, m.briefHint, (res, brief) => {
+      if (!res) { const tgt = { email: 'body', post: 'text', listing: 'description' }[module]; F[tgt].value = (F[tgt].value ? F[tgt].value + '\n' : '') + brief; return; }
+      for (const [k, val] of Object.entries(res)) if (F[k] && typeof val === 'string') F[k].value = val;
+    });
+    const out = h('div');
+    const save = h('button', { class: 'primary' }, d ? 'Save changes' : 'Save draft');
+    save.addEventListener('click', busy(save, async () => {
+      try {
+        if (d) { await api(`/api/companies/${company.id}/drafts/${module}/${d.id}`, { method: 'PUT', body: read() }); go(company.id, m.route, 'item', d.id); render(); }
+        else { const r2 = await api(`/api/companies/${company.id}/drafts/${module}`, { method: 'POST', body: read() }); go(company.id, m.route, 'item', r2.id); }
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('h1', {}, d ? `Edit ${m.one}` : `New ${m.one}`), d?.approval ? notice('warn', 'Saving changes cancels the approval.') : null, comp,
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, fields), out, h('div', { class: 'row' }, save, h('button', { onclick: () => (d ? go(company.id, m.route, 'item', d.id) : go(company.id, m.route)) }, 'Cancel'))));
+  }
+
+  async function draftItem(ctx, module) {
+    const { company, main, r } = ctx;
+    const m = MOD[module];
+    const d = await api(`/api/companies/${company.id}/drafts/${module}/${r.id}`);
+    if (location.hash.endsWith('/edit')) return draftEditor(ctx, module, d);
+    const base = `/api/companies/${company.id}/drafts/${module}/${d.id}`;
+    const can = ['owner', 'admin', 'manager'].includes(company.role);
+    const out = h('div');
+    const step = (label, action, cls, extra) => {
+      const b = h('button', { class: cls ?? '' }, label);
+      b.addEventListener('click', busy(b, async () => {
+        const more = extra ? extra() : {};
+        if (more === null) return;
+        try { await api(`${base}/${action}`, { method: 'POST', body: { version: d.version, ...more } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+      }));
+      return b;
+    };
+    const plain = module === 'email' ? `${d.data.subject}\n\n${d.data.body}` : module === 'post' ? `${d.data.text}${d.data.hashtags ? `\n\n${d.data.hashtags}` : ''}`
+      : `${d.data.title}\n${d.data.price ? `$${d.data.price} CAD\n` : ''}${d.data.condition ? `Condition: ${d.data.condition}\n` : ''}\n${d.data.description}${d.data.defects ? `\n\nKnown defects: ${d.data.defects}` : ''}${d.data.pickup ? `\nPickup: ${d.data.pickup}` : ''}${d.data.delivery ? `\nDelivery: ${d.data.delivery}` : ''}`;
+    const copy = h('button', {}, 'Copy text');
+    copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(plain); copy.textContent = 'Copied'; } catch { out.replaceChildren(notice('warn', 'Copy was blocked by the browser. Select the text below and copy it.')); } });
+    const mailto = module === 'email' && d.status === 'approved' ? h('a', { class: 'button-link', href: `mailto:${encodeURIComponent(d.data.to.join(','))}?${new URLSearchParams({ ...(d.data.cc.length ? { cc: d.data.cc.join(',') } : {}), ...(d.data.bcc.length ? { bcc: d.data.bcc.join(',') } : {}), subject: d.data.subject, body: d.data.body }).toString().replace(/\+/g, '%20')}` }, 'Open in my mail app') : null;
+    const facts = module === 'email' ? [['To', d.data.to.join(', ')], ['Cc', d.data.cc.join(', ') || '—'], ['Bcc', d.data.bcc.join(', ') || '—'], ['From', d.data.from_note || 'your own mail app account']]
+      : module === 'post' ? [['Channels', d.data.channels.join(', ')], ['Planned', whenText(d)], ['Campaign', d.data.campaign || '—'], ['Image idea', d.data.image_brief || '—']]
+        : [['Price', d.data.price ? `$${d.data.price} CAD` : '—'], ['Condition', d.data.condition || '—'], ['Category', d.data.category || '—'], ['Defects', d.data.defects || 'none stated']];
+    const replies = module === 'listing' ? [
+      ['Still available?', `Hi! Yes, "${d.data.title}" is still available.${d.data.pickup ? ` Pickup: ${d.data.pickup}.` : ''} When would suit you?`],
+      ['Price offer', `Thanks for your offer. The price is ${d.data.price ? `$${d.data.price}` : 'as listed'}. Let me check and get back to you.`],
+      ['Pickup time', `Great, which day and time works for you to pick it up?${d.data.pickup ? ` It is at: ${d.data.pickup}.` : ''}`],
+      ['Delivery', d.data.delivery ? `Delivery: ${d.data.delivery}. Would you like that?` : 'Sorry, this item is pickup only.'],
+    ] : [];
+    add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/${m.route}` }, `← ${m.name}`)),
+      h('h1', {}, d.title, ' ', h('span', { class: `badge ${D_BADGE[d.status]}` }, D_LABEL[d.status])),
+      h('dl', { class: 'facts' }, facts.flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val)]), h('dt', {}, 'Written by'), h('dd', {}, d.author ?? '—'),
+        d.approval ? h('dt', {}, 'Approved') : null, d.approval ? h('dd', {}, `${d.approval.by}, ${new Date(d.approval.at).toLocaleString('en-CA')}`) : null),
+      d.status === 'approved' ? notice('info', m.doneHelp) : null,
+      d.status === 'done' ? notice('ok', `Recorded by ${d.done.by} on ${new Date(d.done.at).toLocaleString('en-CA')}${d.done.url ? ` · ${d.done.url}` : ''}. Social Desk did not send or post this itself.${d.done.sold_at ? ` Sold (recorded by ${d.done.sold_by}).` : ''}`) : null,
+      out,
+      h('div', { class: 'row' }, copy, mailto,
+        can && ['draft', 'ready_for_review', 'approved'].includes(d.status) ? h('button', { onclick: () => { location.hash = `#/c/${company.id}/${m.route}/item/${d.id}/edit`; } }, 'Edit') : null,
+        can && d.status === 'draft' ? step('Send for review', 'review', 'primary') : null,
+        can && d.status === 'ready_for_review' ? step('Approve this exact version', 'approve', 'primary', () => (confirm('Approve this exact content? Any later edit cancels the approval.') ? {} : null)) : null,
+        can && d.status === 'approved' ? step(m.doneLabel, 'done', 'primary', () => { const url = module === 'email' ? '' : prompt('Paste the link of the live post or listing (optional):', ''); return url === null ? null : { done: { url } }; }) : null,
+        can && module === 'listing' && d.status === 'done' && !d.done?.sold_at ? step('Mark sold', 'sold') : null,
+        can && !['done', 'cancelled'].includes(d.status) ? step('Cancel', 'cancel', 'danger', () => (confirm('Cancel this item?') ? {} : null)) : null),
+      h('div', { class: 'card' }, h('div', { class: 'article-body' }, plain)),
+      replies.length ? h('div', { class: 'card' }, h('h2', {}, 'Buyer reply templates'), h('p', { class: 'hint' }, 'Copy one into Marketplace. Social Desk does not read or answer your messages.'),
+        h('table', {}, h('tbody', {}, replies.map(([k, t2]) => h('tr', {}, h('td', {}, h('strong', {}, k)), h('td', {}, t2), h('td', {}, h('button', { onclick: () => navigator.clipboard?.writeText(t2) }, 'Copy'))))))) : null);
+  }
+
+  async function postPlan({ company, main }) {
+    const start = h('input', { type: 'date', id: 'ps', value: plusDays(1) });
+    const time = h('input', { type: 'time', id: 'pt', value: '10:00' });
+    const tz = h('input', { id: 'pz', value: 'America/Toronto' });
+    const chans = {};
+    const meta = await api(`/api/companies/${company.id}/channels`);
+    const box = h('div', { class: 'row' }, meta.channels.map((c) => { chans[c] = h('input', { type: 'checkbox', id: `pc_${c}`, checked: ['Facebook Page', 'Instagram'].includes(c) }); return h('label', { class: 'row', for: `pc_${c}` }, chans[c], c); }));
+    const days = h('div');
+    const out = h('div');
+    const rows = [];
+    const fillDays = (items) => {
+      rows.length = 0;
+      days.replaceChildren(...items.map((it, i) => {
+        const ta = h('textarea', { 'aria-label': `Day ${i + 1} text`, value: it.text ?? '' });
+        const tags = h('input', { 'aria-label': `Day ${i + 1} hashtags`, value: it.hashtags ?? '' });
+        rows.push({ ta, tags, image: it.image_brief ?? '' });
+        return h('div', { class: 'card' }, h('strong', {}, `Day ${i + 1}`), ta, voice(ta, 'Speak'), tags);
+      }));
+    };
+    fillDays(Array.from({ length: 7 }, () => ({})));
+    const comp = await composer('plan', 'e.g. A week of posts for our winter insulation sale, friendly tone, mention free measuring', (res, brief) => {
+      if (!res) { rows[0].ta.value = brief; return; }
+      fillDays((res.days ?? []).slice(0, 7).concat(Array.from({ length: 7 }, () => ({}))).slice(0, 7));
+    });
+    const save = h('button', { class: 'primary' }, 'Save the filled days as drafts');
+    save.addEventListener('click', busy(save, async () => {
+      const channels = Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n);
+      let made = 0;
+      try {
+        for (const [i, row] of rows.entries()) {
+          if (!row.ta.value.trim()) continue;
+          const d = new Date(`${start.value}T12:00`); d.setDate(d.getDate() + i);
+          await api(`/api/companies/${company.id}/drafts/post`, { method: 'POST', body: { channels, text: row.ta.value, hashtags: row.tags.value, image_brief: row.image, campaign: '7-day plan', timezone: tz.value, scheduled_local: `${d.toLocaleDateString('en-CA')}T${time.value}` } });
+          made++;
+        }
+        go(company.id, 'posts');
+      } catch (e) { out.replaceChildren(notice('error', `${made} saved, then: ${e.message}`)); }
+    }));
+    add(main, h('h1', {}, '7-day plan'), h('p', { class: 'sub-title' }, 'Each filled day becomes a draft post that you review and approve one by one.'), comp,
+      h('div', { class: 'card' }, h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'ps' }, 'First day'), start), h('div', {}, h('label', { for: 'pt' }, 'Time each day'), time), h('div', {}, h('label', { for: 'pz' }, 'Time zone'), tz)), h('label', {}, 'Channels'), box),
+      days, out, h('div', { class: 'row' }, save));
+  }
+
+  // ---------- Video Editing ----------
+  const V_LABEL = { uploaded: 'Uploaded', analysing: 'Analysing…', ready: 'Ready to edit', cuts_approved: 'Cuts approved', queued: 'Queued', rendering: 'Rendering', rendered: 'Export ready', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' };
+  const fmtT = (s) => { const m2 = Math.floor(s / 60); const sec = (s % 60).toFixed(1).padStart(4, '0'); return m2 >= 60 ? `${Math.floor(m2 / 60)}:${String(m2 % 60).padStart(2, '0')}:${sec}` : `${m2}:${sec}`; };
+  const parseT = (x) => { const p2 = String(x).trim().replace(/s$/i, '').split(':').map(Number); if (p2.some((n) => Number.isNaN(n))) return NaN; return p2.reduce((a, n) => a * 60 + n, 0); };
+  // "cut 1:20 to 1:35, remove 2:05-2:10" (typed or spoken) → cut list rows.
+  function parseCutCommands(text) {
+    const t = String(text).replace(/[۰-۹]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\s+(?:to|until|till|through|تا)\s+/gi, '-').replace(/\s*[–—]\s*/g, '-');
+    const out2 = [];
+    for (const m2 of t.matchAll(/(\d+(?::\d{1,2}){0,2}(?:\.\d+)?)s?\s*-\s*(\d+(?::\d{1,2}){0,2}(?:\.\d+)?)s?/g)) {
+      const a = parseT(m2[1]); const b = parseT(m2[2]);
+      if (b > a) out2.push({ start: a, end: b });
+    }
+    return out2;
+  }
+
+  async function viewVideo(ctx) {
+    const { company, main, r } = ctx;
+    if (company.role === 'staff') { add(main, notice('info', 'Your role does not include Video Editing.')); return; }
+    if (r.sub === 'item' && r.id) return videoItem(ctx);
+    const { limits, videos } = await api(`/api/companies/${company.id}/videos`);
+    const file = h('input', { type: 'file', id: 'vf', accept: 'video/mp4,video/quicktime,video/webm,video/x-matroska' });
+    const out = h('div');
+    const bar = h('progress', { max: '100', value: '0', class: 'hidden-progress' });
+    const up = h('button', { class: 'primary' }, 'Upload');
+    up.addEventListener('click', busy(up, async () => {
+      const fl = file.files[0]; if (!fl) return;
+      if (fl.size > limits.max_bytes) { out.replaceChildren(notice('error', `This file is ${(fl.size / 1e9).toFixed(2)} GB; the limit is ${limits.max_bytes / 1024 ** 3} GB.`)); return; }
+      bar.classList.remove('hidden-progress');
+      await new Promise((resolve) => {
+        const x = new XMLHttpRequest();
+        x.open('POST', `/api/companies/${company.id}/videos/upload?name=${encodeURIComponent(fl.name)}`);
+        x.setRequestHeader('Content-Type', fl.type || 'video/mp4'); x.setRequestHeader('X-CSRF-Token', me.csrf);
+        x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = Math.round((e.loaded / e.total) * 100); };
+        x.onload = () => { if (x.status === 201) go(company.id, 'video', 'item', JSON.parse(x.responseText).id); else out.replaceChildren(notice('error', JSON.parse(x.responseText || '{}').error ?? 'Upload failed.')); resolve(); };
+        x.onerror = () => { out.replaceChildren(notice('error', 'Upload interrupted. Nothing was kept.')); resolve(); };
+        x.send(fl);
+      });
+    }));
+    add(main, h('h1', {}, 'Video Editing'), h('p', { class: 'sub-title' }, 'Upload, remove pauses and mistakes, approve the cut list, then export an MP4. Your original is always kept.'),
+      company.role !== 'viewer' ? h('div', { class: 'card' }, h('label', { for: 'vf' }, 'Video file'), h('div', { class: 'row' }, file, up), bar, out,
+        h('p', { class: 'hint' }, `MP4, MOV, WebM or MKV · up to ${limits.max_bytes / 1024 ** 3} GB and ${limits.max_seconds / 3600} hours in this pilot · long videos take a long time to render on the server.`)) : null,
+      videos.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Video', 'Length', 'Status', 'Uploaded'].map((x) => h('th', {}, x)))), h('tbody', {}, videos.map((v) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(company.id, 'video', 'item', v.id) },
+        h('td', {}, v.name), h('td', {}, v.probe ? fmtT(v.probe.duration) : '—'), h('td', {}, V_LABEL[v.status], v.status === 'rendering' ? ` ${Math.round(v.progress * 100)}%` : ''), h('td', {}, v.created_at.slice(0, 10))))))
+        : h('div', { class: 'card empty' }, 'No videos yet.'));
+  }
+
+  async function videoItem({ company, main, r }) {
+    const v = await api(`/api/companies/${company.id}/videos/${r.id}`);
+    const base = `/api/companies/${company.id}/videos/${v.id}`;
+    const can = ['owner', 'admin', 'manager'].includes(company.role);
+    const out = h('div');
+    if (['analysing', 'rendering', 'queued'].includes(v.status)) setTimeout(() => { if (location.hash.includes(v.id)) render(); }, 2500);
+    const player = h('video', { controls: true, preload: 'metadata', src: `${base}/original`, class: 'player' });
+    const tbody = h('tbody');
+    const row = (c) => {
+      const a = h('input', { value: fmtT(c.start), 'aria-label': 'Cut from', class: 'tc' });
+      const b = h('input', { value: fmtT(c.end), 'aria-label': 'Cut to', class: 'tc' });
+      const tr = h('tr', {}, h('td', {}, a), h('td', {}, b), h('td', { class: 'hint' }, c.reason === 'pause' ? 'suggested: pause' : ''),
+        h('td', {}, h('button', { onclick: () => { player.currentTime = Math.max(0, parseT(a.value) - 1.5); player.play(); } }, '▶ Check')), h('td', {}, h('button', { class: 'danger', onclick: () => tr.remove(), 'aria-label': 'Remove cut' }, '×')));
+      tr.read = () => ({ start: parseT(a.value), end: parseT(b.value) });
+      return tr;
+    };
+    (v.cuts.length ? v.cuts : []).forEach((c) => tbody.append(row(c)));
+    const cmd = h('textarea', { id: 'vc', placeholder: 'e.g. cut 0:12 to 0:15, and 1:40 to 1:52 — or say it' });
+    const addCmd = h('button', {}, 'Add these cuts');
+    addCmd.addEventListener('click', () => { const cs = parseCutCommands(cmd.value); if (!cs.length) { out.replaceChildren(notice('warn', 'No "from – to" times found. Example: cut 1:20 to 1:35.')); return; } cs.forEach((c) => tbody.append(row(c))); cmd.value = ''; out.replaceChildren(notice('info', `${cs.length} cut(s) added. Save to keep them.`)); });
+    const useSug = h('button', {}, `Add ${v.suggestions.length} suggested pause cuts`);
+    useSug.addEventListener('click', () => { v.suggestions.forEach((c) => tbody.append(row(c))); useSug.disabled = true; });
+    const act = (label, path, method, body, cls, confirmText) => {
+      const b = h('button', { class: cls ?? '' }, label);
+      b.addEventListener('click', busy(b, async () => { if (confirmText && !confirm(confirmText)) return; try { await api(`${base}${path}`, { method, body: body ? body() : {} }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
+      return b;
+    };
+    const editable = can && v.probe && ['ready', 'cuts_approved', 'rendered', 'failed', 'cancelled', 'interrupted'].includes(v.status);
+    const removed = v.cuts.reduce((a, c) => a + (c.end - c.start), 0);
+    add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/video` }, '← Videos')),
+      h('h1', {}, v.name, ' ', h('span', { class: 'badge issued' }, V_LABEL[v.status])),
+      v.probe ? h('p', { class: 'sub-title' }, `${fmtT(v.probe.duration)} · ${v.probe.width}×${v.probe.height} · ${v.probe.video_codec}${v.probe.has_audio ? ` + ${v.probe.audio_codec}` : ' · no sound'} · ${(v.bytes / 1e6).toFixed(1)} MB`) : null,
+      v.error ? notice('error', v.error) : null,
+      v.status === 'analysing' ? notice('info', 'Measuring the video and finding pauses…') : null,
+      v.status === 'rendering' ? h('div', { class: 'card' }, h('progress', { max: '100', value: String(Math.round(v.progress * 100)) }), ` ${Math.round(v.progress * 100)}%`, ' ', act('Cancel render', '/cancel', 'POST', null, 'danger')) : null,
+      v.status === 'rendered' ? notice('ok', `Export ready (${(v.output_bytes / 1e6).toFixed(1)} MB, ${fmtT(v.probe.duration - removed)}).`) : null,
+      v.status === 'rendered' ? h('div', { class: 'row' }, h('a', { class: 'button-link', href: `${base}/download` }, 'Download MP4')) : null,
+      v.probe ? player : null,
+      editable ? h('div', { class: 'card' }, h('h2', {}, 'What to cut'),
+        h('p', { class: 'hint' }, 'Suggested cuts come from real silence measurement, keeping 0.3 s around speech. Filler words ("um", false starts) are not detected yet — add those yourself by typing or speaking times. Nothing is removed until you approve and render.'),
+        h('label', { for: 'vc' }, 'Cut by command — type or speak'), cmd, voice(cmd, 'Speak'), h('div', { class: 'row' }, addCmd, v.suggestions.length ? useSug : null),
+        h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['From', 'To', '', '', ''].map((x) => h('th', {}, x)))), tbody),
+        h('div', { class: 'row' }, h('button', { onclick: () => tbody.append(row({ start: player.currentTime || 0, end: (player.currentTime || 0) + 1 })) }, '+ Cut at current position')),
+        out,
+        h('div', { class: 'row' }, act('Save cut list', '/cuts', 'PUT', () => ({ cuts: [...tbody.children].map((tr) => tr.read()), version: v.version }), 'primary'),
+          ['ready', 'interrupted', 'cancelled'].includes(v.status) && v.cuts.length ? act(`Approve ${v.cuts.length} cuts (removes ${fmtT(removed)})`, '/approve', 'POST', () => ({ version: v.version }), 'primary') : null,
+          v.status === 'cuts_approved' ? act('Render MP4', '/render', 'POST', null, 'primary', 'Start rendering? This can take a long time for long videos.') : null)) : null,
+      ['owner', 'admin'].includes(company.role) && v.status !== 'rendering' ? h('div', { class: 'row' }, act('Delete video and export', '', 'DELETE', null, 'danger', 'Delete this video, its export and the original copy stored in Social Desk? This cannot be undone.')) : null);
+  }
+
   // ---------- Approvals ----------
   async function viewApprovals({ company, main }) {
     add(main, h('h1', {}, 'Approvals'), h('p', { class: 'sub-title' }, 'Everything waiting for a decision. Nothing is sent, posted or published without one.'));
@@ -727,7 +1023,9 @@
       h('h2', {}, 'Approved but not sent yet'), articleTable(company, ap.articles_approved_not_sent),
       ap.articles_uncertain.length ? [h('h2', {}, 'Unconfirmed — check before retrying'), articleTable(company, ap.articles_uncertain)] : null,
       h('h2', {}, 'Tasks waiting for your approval'), taskTable(company, ap.tasks_awaiting_approval),
-      h('p', { class: 'hint' }, 'Email, social posts and Marketplace will appear here when those modules arrive.'));
+      h('h2', {}, 'Emails, posts and listings to review'), draftTable(company, ap.drafts_to_review, true),
+      h('h2', {}, 'Approved — waiting for you to send, post or list'), draftTable(company, ap.drafts_approved, true),
+      h('h2', {}, 'Video cut lists waiting for approval'), ap.videos_to_approve.length ? h('ul', {}, ap.videos_to_approve.map((v) => h('li', {}, h('a', { href: `#/c/${company.id}/video/item/${v.id}` }, v.name)))) : h('div', { class: 'card empty' }, 'None.'));
   }
 
   // ---------- Connections ----------
@@ -736,7 +1034,7 @@
     add(main, h('h1', {}, 'Connections'), h('p', { class: 'sub-title' }, 'Only your own accounts. Nothing from the seller is connected or shipped.'),
       h('table', {}, h('thead', {}, h('tr', {}, ['Service', 'State', ''].map((x) => h('th', {}, x)))), h('tbody', {},
         h('tr', {}, h('td', {}, 'WordPress websites'), h('td', {}, sites.length ? h('span', { class: 'badge live' }, `${sites.length} connected`) : h('span', { class: 'badge planned' }, 'Not connected')), h('td', {}, h('a', { href: `#/c/${company.id}/website/connect` }, 'Manage'))),
-        ...[['Gmail (Email Desk)', 'Phase 3'], ['Buffer (Posts & Scheduling)', 'Phase 3'], ['Wix Blog', 'After testing on a real Wix site'], ['Custom CMS bridge', 'After testing on your CMS']].map(([n, when]) =>
+        ...[['Gmail (Email Desk)', 'Needs your Google Cloud app; meanwhile emails open in your own mail app'], ['Buffer (Posts & Scheduling)', 'Needs your Buffer access; meanwhile you post by hand'], ['Wix Blog', 'After testing on a real Wix site'], ['Custom CMS bridge', 'After testing on your CMS']].map(([n, when]) =>
           h('tr', {}, h('td', {}, n), h('td', {}, h('span', { class: 'badge planned' }, 'Not available yet')), h('td', { class: 'hint' }, when))))));
   }
 
