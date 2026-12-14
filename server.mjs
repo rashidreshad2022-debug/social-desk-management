@@ -5,6 +5,8 @@ import { openDb, id, now, tx, audit } from './lib/db.mjs';
 import * as auth from './lib/auth.mjs';
 import * as billing from './lib/billing.mjs';
 import { computeTotals } from './lib/money.mjs';
+import * as team from './lib/team.mjs';
+import * as website from './lib/website.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js' };
@@ -13,8 +15,8 @@ const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
 const MODULES = [
   { key: 'billing', name: 'Quotes & Invoices', state: 'live', phase: 1 },
-  { key: 'team', name: 'Team Work Center', state: 'planned', phase: 2 },
-  { key: 'website', name: 'Website Content Management', state: 'planned', phase: 2 },
+  { key: 'team', name: 'Team Work Center', state: 'live', phase: 2 },
+  { key: 'website', name: 'Website Content Management', state: 'live', phase: 2 },
   { key: 'email', name: 'Email Desk', state: 'planned', phase: 3 },
   { key: 'posts', name: 'Posts & Scheduling', state: 'planned', phase: 3 },
   { key: 'marketplace', name: 'Marketplace', state: 'planned', phase: 3 },
@@ -42,8 +44,10 @@ async function body(req, limit) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid JSON.'); }
 }
 
-export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL } = {}) {
+export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL } = {}) {
   const db = openDb(dbFile);
+  db.exec(team.TEAM_SCHEMA);
+  db.exec(website.WEBSITE_SCHEMA);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
   const membership = (userId, companyId) => db.prepare(`SELECT m.role, c.*, w.licence_status, w.licence_expires_at, w.owner_user_id
@@ -81,7 +85,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : 300_000);
+    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 15_000_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -213,15 +217,19 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       return send(200, { ok: true });
     }
     if (sub === '/summary' && req.method === 'GET') {
-      const rows = db.prepare('SELECT * FROM documents WHERE company_id = ? ORDER BY updated_at DESC LIMIT 200').all(cid).map((r) => billing.present(db, r));
+      const rows = company.role === 'staff' ? [] : db.prepare('SELECT * FROM documents WHERE company_id = ? ORDER BY updated_at DESC LIMIT 200').all(cid).map((r) => billing.present(db, r));
       return send(200, {
         drafts: rows.filter((r) => r.status === 'draft').length,
         overdue: rows.filter((r) => r.overdue).length,
         open_quotes: rows.filter((r) => r.kind === 'quote' && ['issued', 'sent'].includes(r.status)).length,
         outstanding_cents: rows.filter((r) => r.kind === 'invoice' && ['issued', 'sent'].includes(r.status)).reduce((a, r) => a + r.balance_cents, 0),
         recent: rows.slice(0, 5),
+        tasks_due: team.listTasks(db, cid, user, company.role, { status: 'open' }).filter((t) => t.due_on && t.due_on <= new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10)).slice(0, 8),
+        tasks_awaiting_approval: team.canSeeAll(company.role) ? team.listTasks(db, cid, user, company.role, { status: 'awaiting_approval' }).length : null,
       });
     }
+    // Staff work on their own tasks only; quotes, invoices and customers stay with managers and viewers.
+    if ((sub.startsWith('/documents') || sub === '/export') && company.role === 'staff') throw new HttpError(403, 'Your role does not include Quotes & Invoices.');
     if (sub === '/documents' && req.method === 'GET') {
       const rows = billing.search(db, cid, { q: url.searchParams.get('q') ?? '', kind: url.searchParams.get('kind') ?? '', status: url.searchParams.get('status') ?? '' });
       return send(200, rows.map((r) => billing.present(db, r)));
@@ -276,6 +284,60 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
         return send(201, r);
       }
     }
+    // ---- Team Work Center ----
+    if (sub === '/tasks' && req.method === 'GET') {
+      return send(200, team.listTasks(db, cid, user, company.role, { status: url.searchParams.get('status') ?? '', assignee: url.searchParams.get('assignee') ?? '', q: url.searchParams.get('q') ?? '' }));
+    }
+    if (sub === '/tasks' && req.method === 'POST') {
+      return send(201, { id: team.createTask(db, { companyId: cid, user, role: company.role, input: json }) });
+    }
+    if (sub === '/team/report' && req.method === 'GET') {
+      need(WRITE);
+      return send(200, team.weeklyReport(db, cid, { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
+    }
+    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files)(?:\/([0-9a-f-]{36}))?)?$/);
+    if (tk) {
+      const [, taskId, part, fileId] = tk;
+      const args = { companyId: cid, user, role: company.role, taskId };
+      if (!part && req.method === 'GET') return send(200, team.detail(db, team.getTask(db, cid, user, company.role, taskId)));
+      if (!part && req.method === 'PUT') { team.editTask(db, { ...args, input: json }); return send(200, { ok: true }); }
+      if (part === 'action' && req.method === 'POST') { team.move(db, { ...args, action: json.action, text: json.text, version: json.version }); return send(200, { ok: true }); }
+      if (part === 'replies' && req.method === 'POST') { team.reply(db, { ...args, text: json.text }); return send(201, { ok: true }); }
+      if (part === 'files' && !fileId && req.method === 'POST') { team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 }); return send(201, { ok: true }); }
+      if (part === 'files' && fileId && req.method === 'GET') {
+        const f = team.getFile(db, cid, user, company.role, taskId, fileId);
+        res.writeHead(200, { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store', 'Content-Disposition': `attachment; filename="${f.name}"` });
+        return res.end(Buffer.from(f.bytes));
+      }
+    }
+    // ---- Website Content Management ----
+    if (sub === '/sites' && req.method === 'GET') return send(200, website.listSites(db, cid));
+    if (sub === '/sites' && req.method === 'POST') return send(201, { id: website.connectSite(db, { companyId: cid, user, role: company.role, input: json }) });
+    const st = sub.match(/^\/sites\/([0-9a-f-]{36})\/disconnect$/);
+    if (st && req.method === 'POST') { website.disconnectSite(db, { companyId: cid, user, role: company.role, siteId: st[1] }); return send(200, { ok: true }); }
+    if (sub === '/articles' && req.method === 'GET') { need([...WRITE, 'viewer']); return send(200, website.listArticles(db, cid, { status: url.searchParams.get('status') ?? '' })); }
+    if (sub === '/articles' && req.method === 'POST') return send(201, { id: website.createArticle(db, { companyId: cid, user, role: company.role, input: json }) });
+    const ar = sub.match(/^\/articles\/([0-9a-f-]{36})(?:\/(review|approve|submit|cancel))?$/);
+    if (ar) {
+      const [, articleId, step] = ar;
+      const args = { companyId: cid, user, role: company.role, articleId };
+      if (!step && req.method === 'GET') { need([...WRITE, 'viewer']); return send(200, website.present(db, website.getArticle(db, cid, articleId))); }
+      if (!step && req.method === 'PUT') { website.updateArticle(db, { ...args, input: json }); return send(200, { ok: true }); }
+      if (req.method === 'POST' && step === 'review') { website.requestReview(db, { ...args, version: json.version }); return send(200, { ok: true }); }
+      if (req.method === 'POST' && step === 'approve') { website.approve(db, { ...args, version: json.version }); return send(200, { ok: true }); }
+      if (req.method === 'POST' && step === 'submit') { await website.submit(db, { ...args, fetcher }); return send(200, website.present(db, website.getArticle(db, cid, articleId))); }
+      if (req.method === 'POST' && step === 'cancel') { website.cancelArticle(db, args); return send(200, { ok: true }); }
+    }
+    // ---- Approvals: everything waiting for a person's decision, across modules ----
+    if (sub === '/approvals' && req.method === 'GET') {
+      need(WRITE);
+      return send(200, {
+        articles_to_review: website.listArticles(db, cid, { status: 'ready_for_review' }),
+        articles_approved_not_sent: website.listArticles(db, cid, { status: 'approved' }),
+        articles_uncertain: website.listArticles(db, cid, { status: 'uncertain' }),
+        tasks_awaiting_approval: team.listTasks(db, cid, user, company.role, { status: 'awaiting_approval' }),
+      });
+    }
     if (sub === '/sequences' && req.method === 'PUT') {
       need(ADMIN);
       billing.setSequenceStart(db, cid, json.kind === 'quote' ? 'quote' : 'invoice', json.year, json.start);
@@ -283,7 +345,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       return send(200, { ok: true });
     }
     if (sub === '/members' && req.method === 'GET') {
-      return send(200, db.prepare(`SELECT u.name, u.email, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = ? ORDER BY u.name`).all(cid));
+      return send(200, db.prepare(`SELECT u.id, u.name, u.email, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = ? ORDER BY u.name`).all(cid));
     }
     if (sub === '/invitations' && req.method === 'GET') {
       need(ADMIN);

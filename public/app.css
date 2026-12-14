@@ -97,3 +97,5 @@ dl.facts dd { margin: 0; font-weight: 600; }
   .items td { border: 0; }
   .items td:first-child { grid-column: 1 / -1; }
 }
+
+.article-body { white-space: pre-wrap; }

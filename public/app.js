@@ -115,7 +115,7 @@
   const NAV = [
     ['home', 'Home'],
     ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard']]],
-    ['team', 'Team Work Center'], ['website', 'Website Content Management'], ['email', 'Email Desk'],
+    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk'],
     ['posts', 'Posts & Scheduling'], ['marketplace', 'Marketplace'], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
@@ -128,11 +128,13 @@
     const links = [];
     for (const [key, label, subs] of NAV) {
       if (key === '|') { links.push(h('div', { class: 'group' }, label)); continue; }
+      if (['billing', 'website', 'approvals'].includes(key) && company.role === 'staff') continue;
       const planned = modState[key]?.state === 'planned';
       links.push(h('a', { href: `#/c/${company.id}/${key}`, 'aria-current': r.module === key && !subs ? 'page' : null, onclick: () => { navOpen = false; } },
         label, planned ? h('span', { class: 'tag' }, `Phase ${modState[key].phase}`) : null));
       for (const [s, sl] of subs ?? []) {
-        links.push(h('a', { class: 'sub', href: `#/c/${company.id}/${key}${s ? '/' + s : ''}`, 'aria-current': r.module === key && (r.sub === s || (s === '' && r.sub === 'doc')) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
+        if (company.role === 'staff' && key === 'team' && ['assign', 'report'].includes(s)) continue;
+        links.push(h('a', { class: 'sub', href: `#/c/${company.id}/${key}${s ? '/' + s : ''}`, 'aria-current': r.module === key && (r.sub === s || (s === '' && ['doc', 'task', 'article'].includes(r.sub))) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
       }
     }
     const switcher = h('select', { 'aria-label': 'Active company', onchange: (e) => go(e.target.value, r.module) },
@@ -145,17 +147,20 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, website: viewWebsite, approvals: viewApprovals, connections: viewConnections, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
   // ---------- Home ----------
   async function viewHome({ company, main }) {
     const s = await api(`/api/companies/${company.id}/summary`);
+    const staff = company.role === 'staff';
     add(main, h('h1', {}, 'Home'), h('p', { class: 'sub-title' }, `${company.name} · signed in as ${company.role}`),
-      h('div', { class: 'tiles' },
-        tile(s.drafts, 'Quote/invoice drafts'), tile(s.open_quotes, 'Quotes awaiting answer'), tile(s.overdue, 'Overdue invoices'), tile(money(s.outstanding_cents), 'Outstanding balance')),
-      h('h2', {}, 'Recent quotes & invoices'), docTable(company, s.recent),
+      staff ? null : h('div', { class: 'tiles' },
+        tile(s.drafts, 'Quote/invoice drafts'), tile(s.open_quotes, 'Quotes awaiting answer'), tile(s.overdue, 'Overdue invoices'), tile(money(s.outstanding_cents), 'Outstanding balance'),
+        s.tasks_awaiting_approval != null ? tile(s.tasks_awaiting_approval, 'Tasks awaiting your approval') : null),
+      h('h2', {}, staff ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(company, s.tasks_due),
+      staff ? null : h('h2', {}, 'Recent quotes & invoices'), staff ? null : docTable(company, s.recent),
       h('h2', {}, 'Modules'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'Status in this app'))),
         h('tbody', {}, me.modules.map((m) => h('tr', {}, h('td', {}, h('a', { href: `#/c/${company.id}/${m.key}` }, m.name)),
           h('td', {}, h('span', { class: `badge ${m.state}` }, m.state === 'live' ? 'Working' : `Planned · Phase ${m.phase}`)))))));
@@ -402,6 +407,339 @@
     dlg.showModal();
   }
 
+  // ---------- Team Work Center ----------
+  const TASK_LABEL = { assigned: 'Assigned', in_progress: 'In progress', awaiting_approval: 'Awaiting approval', returned: 'Returned', completed: 'Completed', cancelled: 'Cancelled' };
+  const TASK_BADGE = { assigned: 'draft', in_progress: 'issued', awaiting_approval: 'overdue', returned: 'void', completed: 'paid', cancelled: 'planned' };
+  const taskBadges = (t) => [h('span', { class: `badge ${TASK_BADGE[t.status]}` }, TASK_LABEL[t.status]), t.overdue ? h('span', { class: 'badge overdue' }, ' overdue') : null];
+  function taskTable(company, rows) {
+    if (!rows?.length) return h('div', { class: 'card empty' }, 'No tasks here.');
+    return h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Task'), h('th', {}, 'Person'), h('th', {}, 'Project'), h('th', {}, 'Deadline'), h('th', {}, 'Status'))),
+      h('tbody', {}, rows.map((t) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(company.id, 'team', 'task', t.id), onkeydown: (e) => { if (e.key === 'Enter') go(company.id, 'team', 'task', t.id); } },
+        h('td', {}, t.title), h('td', {}, t.assignee.name), h('td', {}, t.project ?? '—'), h('td', {}, t.due_on ?? '—'), h('td', {}, taskBadges(t))))));
+  }
+
+  async function viewTeam(ctx) {
+    if (ctx.r.sub === 'assign') return teamAssign(ctx);
+    if (ctx.r.sub === 'task' && ctx.r.id) return teamTask(ctx);
+    if (ctx.r.sub === 'report') return teamReport(ctx);
+    return teamList(ctx);
+  }
+
+  async function teamList({ company, main }) {
+    const manage = ['owner', 'admin', 'manager'].includes(company.role);
+    const members = manage || company.role === 'viewer' ? await api(`/api/companies/${company.id}/members`) : [];
+    const q = h('input', { type: 'search', placeholder: 'Search tasks', 'aria-label': 'Search tasks' });
+    const status = h('select', { 'aria-label': 'Status' }, [['open', 'Open tasks'], ['', 'All'], ...Object.entries(TASK_LABEL)].map(([v, l]) => h('option', { value: v }, l)));
+    const who = members.length ? h('select', { 'aria-label': 'Person' }, h('option', { value: '' }, 'Everyone'), members.filter((m) => m.role !== 'viewer').map((m) => h('option', { value: m.id }, m.name))) : null;
+    const list = h('div');
+    const load = async () => list.replaceChildren(taskTable(company, await api(`/api/companies/${company.id}/tasks?status=${status.value}&assignee=${who?.value ?? ''}&q=${encodeURIComponent(q.value)}`)));
+    [q, status, who].filter(Boolean).forEach((el) => el.addEventListener(el === q ? 'input' : 'change', load));
+    add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Team Work Center'), h('p', { class: 'sub-title' }, manage ? 'Every task in this company. Staff only see their own.' : 'Tasks assigned to you.')), h('div', { class: 'spacer' }),
+      manage ? h('button', { class: 'primary', onclick: () => go(company.id, 'team', 'assign') }, 'Quick Assign') : null),
+    h('div', { class: 'row card' }, h('div', { class: 'spacer' }, q), status, who), list);
+    await load();
+  }
+
+  // Reads "Ali: prepare the Harbour proposal by Friday, project Spring sale" into fields. Nothing is guessed:
+  // a person is only filled if their name is in the text, a deadline only if a date is.
+  function parseAssign(text, members) {
+    let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
+    const out = {};
+    const people = members.filter((m) => m.role !== 'viewer').flatMap((m) => [[m.name, m], [m.name.split(' ')[0], m]]).sort((a, b) => b[0].length - a[0].length);
+    for (const [n, m] of people) {
+      const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
+      if (re.test(rest)) { out.assignee_id = m.id; rest = rest.replace(re, '$1'); break; }
+    }
+    const d = new Date();
+    const iso = (x) => x.toLocaleDateString('en-CA');
+    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    const take = (re, fn) => { const m = rest.match(re); if (m && !out.due_on) { const v = fn(m); if (v) { out.due_on = v; rest = rest.replace(m[0], ' '); } } };
+    take(/\b(?:by|before|due|until)?\s*(\d{4}-\d{2}-\d{2})\b/i, (m) => m[1]);
+    take(/\b(?:by|before|due|until|on)?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b/i, (m) => {
+      const s2 = m[1].replace(/(\d)(st|nd|rd|th)/i, '$1');
+      const withYear = /\d{4}/.test(s2) ? s2 : `${s2} ${d.getFullYear()}`;
+      const t = new Date(`${withYear} 12:00`);
+      if (Number.isNaN(+t)) return null;
+      if (!/\d{4}/.test(s2) && iso(t) < iso(d)) t.setFullYear(t.getFullYear() + 1);
+      return iso(t);
+    });
+    take(/\b(?:by|before|due|until)?\s*(today|tomorrow)\b|(امروز|فردا)/i, (m) => { const x = new Date(d); if (/tomorrow|فردا/i.test(m[0])) x.setDate(x.getDate() + 1); return iso(x); });
+    take(new RegExp(`\\b(?:by|before|due|until|on|next)?\\s*(${days.join('|')})\\b`, 'i'), (m) => { const x = new Date(d); const want = days.indexOf(m[1].toLowerCase()); do x.setDate(x.getDate() + 1); while (x.getDay() !== want); return iso(x); });
+    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
+    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
+    out.title = rest.replace(/^[\s,:;،-]*(?:please\s+)?(?:ask|tell|assign(?:\s+to)?|لطفاً|لطفا)?[\s,:;،-]*/i, '').replace(/\s+(?:to|by|for)\s*$/i, '').replace(/[\s,;،]+$/, '').replace(/\s{2,}/g, ' ').trim();
+    if (out.title) out.title = out.title[0].toUpperCase() + out.title.slice(1);
+    return out;
+  }
+
+  async function teamAssign({ company, main }) {
+    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can assign tasks.')); return; }
+    const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
+    const ta = h('textarea', { id: 'qa', placeholder: 'e.g. Sara: call Harbour Home about the window measurements by Friday, project Spring install' });
+    const person = h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), members.map((m) => h('option', { value: m.id }, `${m.name} (${m.role})`)));
+    const title = h('input', { id: 'qt' });
+    const due = h('input', { id: 'qd', type: 'date' });
+    const project = h('input', { id: 'qj', placeholder: 'optional' });
+    const notes = h('textarea', { id: 'qn' });
+    const wrap = (el, l, req) => h('div', { class: 'fieldwrap' }, h('label', { for: el.id }, l + (req ? ' *' : '')), el);
+    const wPerson = wrap(person, 'Person', true), wTitle = wrap(title, 'Task', true), wDue = wrap(due, 'Deadline', true);
+    const mark = () => { wPerson.classList.toggle('missing', !person.value); wTitle.classList.toggle('missing', !title.value.trim()); wDue.classList.toggle('missing', !due.value); };
+    const fill = h('button', {}, 'Fill the form from my text');
+    fill.addEventListener('click', () => {
+      const p = parseAssign(ta.value, members);
+      if (p.assignee_id) person.value = p.assignee_id;
+      if (p.title) title.value = p.title;
+      if (p.due_on) due.value = p.due_on;
+      if (p.project) project.value = p.project;
+      mark();
+    });
+    const out = h('div');
+    const save = h('button', { class: 'primary' }, 'Assign task');
+    save.addEventListener('click', busy(save, async () => {
+      mark();
+      if (!due.value && !confirm('No deadline set. Assign without a deadline?')) return;
+      try {
+        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { assignee_id: person.value, title: title.value, due_on: due.value, project: project.value, notes: notes.value } });
+        go(company.id, 'team', 'task', r.id);
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    [person, title, due].forEach((el) => el.addEventListener('input', mark));
+    add(main, h('h1', {}, 'Quick Assign'),
+      h('p', { class: 'sub-title' }, 'Type or dictate who should do what, and by when. Check the form, then assign. Nothing is sent to anyone: the person sees it when they sign in.'),
+      members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null,
+      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Your instruction'), ta, h('div', { class: 'row' }, fill)),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, wPerson, wDue, h('div', { class: 'full' }, wTitle), wrap(project, 'Project'), h('div', {}),
+        h('div', { class: 'full' }, wrap(notes, 'Notes for the person'))), out, h('div', { class: 'row' }, save)));
+    ta.focus();
+  }
+
+  async function teamTask({ company, main, r }) {
+    const t = await api(`/api/companies/${company.id}/tasks/${r.id}`);
+    const base = `/api/companies/${company.id}/tasks/${t.id}`;
+    const manage = ['owner', 'admin', 'manager'].includes(company.role);
+    const mine = t.assignee.id === me.user.id;
+    const out = h('div');
+    const act = (label, action, opts = {}) => {
+      const b = h('button', { class: opts.cls ?? '' }, label);
+      b.addEventListener('click', busy(b, async () => {
+        let text = '';
+        if (opts.ask) { text = prompt(opts.ask); if (text === null) return; if (opts.required && !text.trim()) return; }
+        try { await api(`${base}/action`, { method: 'POST', body: { action, text, version: t.version } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+      }));
+      return b;
+    };
+    const can = (a) => ({ start: mine && ['assigned', 'returned'].includes(t.status), submit: mine && ['assigned', 'in_progress', 'returned'].includes(t.status),
+      approve: manage && t.status === 'awaiting_approval', return: manage && ['awaiting_approval', 'completed'].includes(t.status),
+      cancel: manage && ['assigned', 'in_progress', 'awaiting_approval', 'returned'].includes(t.status), reopen: manage && t.status === 'cancelled' })[a];
+    const actions = [
+      can('start') && act('Start', 'start'),
+      can('submit') && act('Send for approval', 'submit', { ask: 'What did you do? (optional)', cls: 'primary' }),
+      can('approve') && act('Approve', 'approve', { cls: 'primary' }),
+      can('return') && act('Return with changes…', 'return', { ask: 'What needs to change?', required: true }),
+      can('cancel') && act('Cancel task', 'cancel', { ask: 'Reason (optional)', cls: 'danger' }),
+      can('reopen') && act('Reopen', 'reopen'),
+    ];
+    const msg = h('textarea', { id: 'rm', placeholder: 'Write an update or a question' });
+    const send = h('button', {}, 'Add message');
+    send.addEventListener('click', busy(send, async () => { try { await api(`${base}/replies`, { method: 'POST', body: { text: msg.value } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
+    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.txt,.mp3,.m4a,.webm,.wav,audio/*' });
+    const up = h('button', {}, 'Attach');
+    up.addEventListener('click', busy(up, async () => {
+      const fl = file.files[0]; if (!fl) return;
+      const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+      try { await api(`${base}/files`, { method: 'POST', body: { name: fl.name, mime: fl.type, b64 } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/team` }, '← All tasks')),
+      h('h1', {}, t.title, ' ', ...taskBadges(t)),
+      h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      t.notes ? h('div', { class: 'card' }, t.notes) : null,
+      out, h('div', { class: 'row' }, actions),
+      company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message'), msg, h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
+        h('p', { class: 'hint' }, 'Files: PDF, image, text or a voice recording you made (up to 10 MB). Recording inside the app is not offered yet; use your phone\'s recorder and attach the file.')) : null,
+      t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`)))) : null,
+      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'), h('td', {}, e.kind), h('td', {}, e.text)))))));
+  }
+
+  async function teamReport({ company, main }) {
+    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can see the weekly report.')); return; }
+    const from = h('input', { type: 'date', id: 'rf', value: (() => { const d = new Date(); d.setDate(d.getDate() - 6); return d.toLocaleDateString('en-CA'); })() });
+    const to = h('input', { type: 'date', id: 'rt', value: today() });
+    const box = h('div');
+    const load = async () => {
+      try {
+        const r = await api(`/api/companies/${company.id}/team/report?from=${from.value}&to=${to.value}`);
+        box.replaceChildren(
+          h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.overdue_now, 'Overdue now')),
+          h('h2', {}, 'By person'), h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
+            h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))),
+          h('h2', {}, 'Sales follow-up'), h('div', { class: 'tiles' }, tile(r.sales.quotes_issued, 'Quotes issued'), tile(r.sales.invoices_issued, 'Invoices issued'), tile(money(r.sales.invoiced_cents), 'Invoiced (not void)'), tile(money(r.sales.payments_recorded_cents), `Payments recorded (${r.sales.payments_recorded})`)),
+          h('ul', { class: 'hint' }, r.notes.map((n) => h('li', {}, n))));
+      } catch (e) { box.replaceChildren(notice('error', e.message)); }
+    };
+    from.addEventListener('change', load); to.addEventListener('change', load);
+    add(main, h('h1', {}, 'Weekly report'), h('p', { class: 'sub-title' }, 'Built only from what is recorded in Social Desk for this company.'),
+      h('div', { class: 'row card' }, h('div', {}, h('label', { for: 'rf' }, 'From'), from), h('div', {}, h('label', { for: 'rt' }, 'To'), to)), box);
+    await load();
+  }
+
+  // ---------- Website Content Management ----------
+  const ART_LABEL = { draft: 'Draft', ready_for_review: 'Ready for review', approved: 'Approved, not sent', queued: 'Sending…', completed: 'Sent', failed: 'Failed', uncertain: 'Unconfirmed', cancelled: 'Cancelled' };
+  const ART_BADGE = { draft: 'draft', ready_for_review: 'overdue', approved: 'issued', queued: 'issued', completed: 'paid', failed: 'void', uncertain: 'void', cancelled: 'planned' };
+  function articleTable(company, rows) {
+    if (!rows?.length) return h('div', { class: 'card empty' }, 'No articles here.');
+    return h('table', {}, h('thead', {}, h('tr', {}, ['Title', 'Site', 'Section', 'Status', 'Result', 'Updated'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, rows.map((a) => h('tr', { class: 'click', tabindex: '0', onclick: () => go(company.id, 'website', 'article', a.id), onkeydown: (e) => { if (e.key === 'Enter') go(company.id, 'website', 'article', a.id); } },
+        h('td', {}, a.title), h('td', {}, a.site.name), h('td', {}, a.section_label), h('td', {}, h('span', { class: `badge ${ART_BADGE[a.status]}` }, ART_LABEL[a.status])),
+        h('td', {}, a.status === 'completed' ? (a.provider.status === 'publish' ? 'Published' : 'WordPress draft') : '—'), h('td', {}, a.updated_at.slice(0, 10))))));
+  }
+
+  async function viewWebsite(ctx) {
+    const { company, main, r } = ctx;
+    if (company.role === 'staff') { add(main, notice('info', 'Your role does not include Website Content Management.')); return; }
+    if (r.sub === 'connect') return websiteConnect(ctx);
+    if (r.sub === 'new') return websiteEditor(ctx, null);
+    if (r.sub === 'article' && r.id) return websiteArticle(ctx);
+    const status = h('select', { 'aria-label': 'Status' }, h('option', { value: '' }, 'All'), Object.entries(ART_LABEL).map(([v, l]) => h('option', { value: v }, l)));
+    const list = h('div');
+    const load = async () => list.replaceChildren(articleTable(company, await api(`/api/companies/${company.id}/articles?status=${status.value}`)));
+    status.addEventListener('change', load);
+    const sites = await api(`/api/companies/${company.id}/sites`);
+    add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Website Inbox'), h('p', { class: 'sub-title' }, 'Articles for your connected websites. Nothing reaches a site before an approval.')), h('div', { class: 'spacer' }),
+      sites.length && company.role !== 'viewer' ? h('button', { class: 'primary', onclick: () => go(company.id, 'website', 'new') }, 'New Article') : null),
+    !sites.length ? notice('info', 'No website connected yet. Use Connect Website first.') : null,
+    h('div', { class: 'row card' }, h('span', { class: 'hint' }, 'Show:'), status), list);
+    await load();
+  }
+
+  async function websiteConnect({ company, main }) {
+    const sites = await api(`/api/companies/${company.id}/sites`);
+    const admin = ['owner', 'admin'].includes(company.role);
+    add(main, h('h1', {}, 'Connect Website'), h('p', { class: 'sub-title' }, 'Connect your own WordPress site. Social Desk can only write to the sections you list here, and never changes themes, pages or settings.'));
+    if (sites.length) add(main, h('div', { class: 'card' }, h('h2', {}, 'Connected'), h('table', {}, h('tbody', {}, sites.map((x) => h('tr', {},
+      h('td', {}, h('strong', {}, x.name), h('br'), h('span', { class: 'hint' }, x.url)), h('td', {}, x.sections.map((c) => `${c.label}${c.direct_publish ? ' (may publish)' : ''}`).join(', ')),
+      h('td', {}, admin ? h('button', { class: 'danger', onclick: async () => { if (confirm(`Disconnect ${x.name}? Its saved password is erased.`)) { await api(`/api/companies/${company.id}/sites/${x.id}/disconnect`, { method: 'POST', body: {} }); render(); } } }, 'Disconnect') : null)))))));
+    if (!admin) return;
+    const f = { name: h('input', { id: 'wn' }), url: h('input', { id: 'wu', placeholder: 'https://www.example.com' }), username: h('input', { id: 'wus', autocomplete: 'off' }), app_password: h('input', { id: 'wp', type: 'password', autocomplete: 'new-password' }) };
+    const rows = h('tbody');
+    const secRow = () => {
+      const tr = h('tr', {}, h('td', {}, h('input', { 'aria-label': 'Label', placeholder: 'News' })), h('td', {}, h('input', { 'aria-label': 'Key', placeholder: 'news' })), h('td', {}, h('input', { 'aria-label': 'WordPress category ID', inputmode: 'numeric', placeholder: '7' })),
+        h('td', {}, h('input', { 'aria-label': 'Other names', placeholder: 'اخبار, updates' })), h('td', {}, h('input', { type: 'checkbox', 'aria-label': 'May publish directly' })), h('td', {}, h('button', { class: 'danger', onclick: () => tr.remove() }, '×')));
+      return tr;
+    };
+    ['Education', 'News', 'Food', 'Information', 'Entertainment'].forEach((l) => { const tr = secRow(); const i = tr.querySelectorAll('input'); i[0].value = l; i[1].value = l.toLowerCase(); rows.append(tr); });
+    const out = h('div');
+    const save = h('button', { class: 'primary' }, 'Connect site');
+    save.addEventListener('click', busy(save, async () => {
+      const sections = [...rows.children].map((tr) => { const i = tr.querySelectorAll('input'); return { label: i[0].value, key: i[1].value, category_id: i[2].value, aliases: i[3].value, direct_publish: i[4].checked }; }).filter((x) => x.category_id);
+      try { await api(`/api/companies/${company.id}/sites`, { method: 'POST', body: { provider: 'wordpress', name: f.name.value, url: f.url.value, username: f.username.value, app_password: f.app_password.value, sections } }); render(); }
+      catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('div', { class: 'card' }, h('h2', {}, 'Add a WordPress site'),
+      h('ol', { class: 'hint' }, h('li', {}, 'Install the Social Desk bridge plugin on the site (file social-desk-website-bridge.php, from your administrator).'),
+        h('li', {}, 'In WordPress, create a user with the Author role just for Social Desk, then Users → Profile → Application Passwords → Add.'),
+        h('li', {}, 'Copy each category ID you allow (Posts → Categories, hover the name). Sections without an ID are not saved.')),
+      h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'wn' }, 'Site name'), f.name), h('div', {}, h('label', { for: 'wu' }, 'Site address *'), f.url),
+        h('div', {}, h('label', { for: 'wus' }, 'WordPress user name *'), f.username), h('div', {}, h('label', { for: 'wp' }, 'Application password *'), f.app_password)),
+      h('h2', {}, 'Allowed sections'), h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Label', 'Key', 'Category ID', 'Other names (comma)', 'May publish directly', ''].map((x) => h('th', {}, x)))), rows),
+      h('div', { class: 'row' }, h('button', { onclick: () => rows.append(secRow()) }, '+ Add section')),
+      h('p', { class: 'hint' }, 'The password is stored encrypted on the server and is never shown again. Unticked sections can only receive WordPress drafts that you publish yourself in WordPress.'),
+      out, h('div', { class: 'row' }, save)));
+  }
+
+  async function websiteEditor({ company, main }, a) {
+    const sites = await api(`/api/companies/${company.id}/sites`);
+    if (!sites.length) { add(main, notice('info', 'Connect a website first.')); return; }
+    const siteSel = h('select', { id: 'as' }, sites.map((x) => h('option', { value: x.id, selected: a?.site.id === x.id }, `${x.name} — ${x.url}`)));
+    const secSel = h('select', { id: 'ac' });
+    const mode = h('select', { id: 'am' }, h('option', { value: 'draft' }, 'Create a WordPress draft (I publish it myself)'), h('option', { value: 'publish' }, 'Publish directly (allowed sections only)'));
+    const fillSections = () => { const st = sites.find((x) => x.id === siteSel.value); secSel.replaceChildren(...st.sections.map((c) => h('option', { value: c.key, selected: a?.section === c.key }, c.label + (c.direct_publish ? '' : ' (drafts only)')))); };
+    siteSel.addEventListener('change', fillSections); fillSections();
+    if (a) mode.value = a.mode;
+    const title = h('input', { id: 'at', value: a?.title ?? '' });
+    const body = h('textarea', { id: 'ab', value: a?.body ?? '' });
+    body.style.minHeight = '260px';
+    const excerpt = h('input', { id: 'ae', value: a?.excerpt ?? '' });
+    const tags = h('input', { id: 'ag', value: a?.tags ?? '' });
+    const img = h('input', { type: 'file', id: 'ai', accept: 'image/png,image/jpeg' });
+    const alt = h('input', { id: 'aa', value: a?.image_alt ?? '' });
+    const rights = h('input', { type: 'checkbox', id: 'ar' });
+    const out = h('div');
+    const save = h('button', { class: 'primary' }, a ? 'Save changes' : 'Save draft');
+    save.addEventListener('click', busy(save, async () => {
+      let image_b64;
+      if (img.files[0]) image_b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1]); rd.readAsDataURL(img.files[0]); });
+      const bodyData = { site_id: siteSel.value, section: secSel.value, mode: mode.value, title: title.value, body: body.value, excerpt: excerpt.value, tags: tags.value, image_b64, image_alt: alt.value, image_rights: rights.checked, version: a?.version };
+      try {
+        if (a) { await api(`/api/companies/${company.id}/articles/${a.id}`, { method: 'PUT', body: bodyData }); go(company.id, 'website', 'article', a.id); render(); }
+        else { const r = await api(`/api/companies/${company.id}/articles`, { method: 'POST', body: bodyData }); go(company.id, 'website', 'article', r.id); }
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('h1', {}, a ? 'Edit article' : 'New Article'),
+      a?.approval ? notice('warn', 'Saving changes cancels the current approval. It must be approved again.') : null,
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'as' }, 'Website'), siteSel), h('div', {}, h('label', { for: 'ac' }, 'Section'), secSel), h('div', { class: 'full' }, h('label', { for: 'am' }, 'What should happen after approval'), mode)),
+        h('label', { for: 'at' }, 'Title *'), title, h('label', { for: 'ab' }, 'Article text *'), body,
+        h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ae' }, 'Excerpt (kept here; not sent yet)'), excerpt), h('div', {}, h('label', { for: 'ag' }, 'Tags (kept here; not sent yet)'), tags),
+          h('div', {}, h('label', { for: 'ai' }, a?.has_image ? 'Replace image (optional)' : 'Image (optional, PNG/JPEG up to 4 MB)'), img), h('div', {}, h('label', { for: 'aa' }, 'Image alt text'), alt)),
+        h('label', { class: 'row', for: 'ar' }, rights, 'I own this image or have the right to use it on this site'),
+        out, h('div', { class: 'row' }, save, h('button', { onclick: () => (a ? go(company.id, 'website', 'article', a.id) : go(company.id, 'website')) }, 'Cancel'))));
+  }
+
+  async function websiteArticle(ctx) {
+    const { company, main, r } = ctx;
+    const a = await api(`/api/companies/${company.id}/articles/${r.id}`);
+    if (location.hash.endsWith('/edit')) return websiteEditor(ctx, a);
+    const base = `/api/companies/${company.id}/articles/${a.id}`;
+    const can = ['owner', 'admin', 'manager'].includes(company.role);
+    const out = h('div');
+    const step = (label, path, cls, confirmText) => {
+      const b = h('button', { class: cls ?? '' }, label);
+      b.addEventListener('click', busy(b, async () => {
+        if (confirmText && !confirm(confirmText)) return;
+        try { await api(`${base}/${path}`, { method: 'POST', body: { version: a.version } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); render(); setTimeout(() => document.getElementById('main')?.prepend(notice('error', e.message)), 60); }
+      }));
+      return b;
+    };
+    const where = `${a.site.name} (${a.site.url}) → ${a.section_label}`;
+    const act = a.mode === 'publish' ? 'publish it live on' : 'create a private WordPress draft on';
+    add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/website` }, '← Website Inbox')),
+      h('h1', {}, a.title, ' ', h('span', { class: `badge ${ART_BADGE[a.status]}` }, ART_LABEL[a.status])),
+      h('dl', { class: 'facts' }, h('dt', {}, 'Goes to'), h('dd', {}, where), h('dt', {}, 'After approval'), h('dd', {}, a.mode === 'publish' ? 'Publish directly' : 'WordPress draft only'),
+        h('dt', {}, 'Written by'), h('dd', {}, a.author ?? '—'), a.approval ? h('dt', {}, 'Approved') : null, a.approval ? h('dd', {}, `${a.approval.by}, ${new Date(a.approval.at).toLocaleString('en-CA')} (valid until ${new Date(a.approval.expires_at).toLocaleString('en-CA')})`) : null),
+      a.status === 'completed' ? notice('ok', a.provider.url ? `Published: ${a.provider.url}` : `WordPress draft #${a.provider.id} created. Open WordPress to review and publish it.`) : null,
+      a.status === 'uncertain' ? notice('warn', `No clear answer from the website (${a.error}). Check WordPress first. Retrying reuses the same operation, so it cannot create a duplicate.`) : null,
+      a.status === 'failed' ? notice('error', `Refused by the website: ${a.error}`) : null,
+      out,
+      can ? h('div', { class: 'row' },
+        ['draft', 'ready_for_review', 'approved', 'failed'].includes(a.status) ? h('button', { onclick: () => { location.hash = `#/c/${company.id}/website/article/${a.id}/edit`; } }, 'Edit') : null,
+        ['draft', 'failed'].includes(a.status) ? step('Send for review', 'review', 'primary') : null,
+        a.status === 'ready_for_review' ? step('Approve this exact version', 'approve', 'primary', `Approve sending "${a.title}" to ${where}? Any later edit cancels this approval.`) : null,
+        ['approved', 'uncertain'].includes(a.status) ? step(a.status === 'uncertain' ? 'Retry (same operation)' : 'Send to website now', 'submit', 'primary', `This will ${act} ${where}. Continue?`) : null,
+        ['draft', 'ready_for_review', 'approved', 'failed'].includes(a.status) ? step('Cancel', 'cancel', 'danger', 'Cancel this article? It stays in the list as cancelled.') : null) : null,
+      h('div', { class: 'card' }, h('div', { class: 'article-body' }, a.body)));
+  }
+
+  // ---------- Approvals ----------
+  async function viewApprovals({ company, main }) {
+    add(main, h('h1', {}, 'Approvals'), h('p', { class: 'sub-title' }, 'Everything waiting for a decision. Nothing is sent, posted or published without one.'));
+    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers approve.')); return; }
+    const ap = await api(`/api/companies/${company.id}/approvals`);
+    add(main, h('h2', {}, 'Website articles to review'), articleTable(company, ap.articles_to_review),
+      h('h2', {}, 'Approved but not sent yet'), articleTable(company, ap.articles_approved_not_sent),
+      ap.articles_uncertain.length ? [h('h2', {}, 'Unconfirmed — check before retrying'), articleTable(company, ap.articles_uncertain)] : null,
+      h('h2', {}, 'Tasks waiting for your approval'), taskTable(company, ap.tasks_awaiting_approval),
+      h('p', { class: 'hint' }, 'Email, social posts and Marketplace will appear here when those modules arrive.'));
+  }
+
+  // ---------- Connections ----------
+  async function viewConnections({ company, main }) {
+    const sites = company.role === 'staff' ? [] : await api(`/api/companies/${company.id}/sites`);
+    add(main, h('h1', {}, 'Connections'), h('p', { class: 'sub-title' }, 'Only your own accounts. Nothing from the seller is connected or shipped.'),
+      h('table', {}, h('thead', {}, h('tr', {}, ['Service', 'State', ''].map((x) => h('th', {}, x)))), h('tbody', {},
+        h('tr', {}, h('td', {}, 'WordPress websites'), h('td', {}, sites.length ? h('span', { class: 'badge live' }, `${sites.length} connected`) : h('span', { class: 'badge planned' }, 'Not connected')), h('td', {}, h('a', { href: `#/c/${company.id}/website/connect` }, 'Manage'))),
+        ...[['Gmail (Email Desk)', 'Phase 3'], ['Buffer (Posts & Scheduling)', 'Phase 3'], ['Wix Blog', 'After testing on a real Wix site'], ['Custom CMS bridge', 'After testing on your CMS']].map(([n, when]) =>
+          h('tr', {}, h('td', {}, n), h('td', {}, h('span', { class: 'badge planned' }, 'Not available yet')), h('td', { class: 'hint' }, when))))));
+  }
+
   // ---------- Activity ----------
   async function viewActivity({ company, main }) {
     add(main, h('h1', {}, 'Activity'), h('p', { class: 'sub-title' }, 'What was done in this company, by whom. Newest first.'));
@@ -495,14 +833,10 @@
 
   // ---------- Planned modules: honest placeholders, no mock features ----------
   const PLANNED = {
-    team: ['Team Work Center', 'Quick Assign, employee sign-in and task tracking move here in Phase 2. Until then, use the owner edition\'s local Team Work Center.'],
-    website: ['Website Content Management', 'Connect Website, New Article and Website Inbox move here in Phase 2 (WordPress first, drafts only until each site is verified).'],
     email: ['Email Desk', 'Customer-owned Gmail connection, search and approved sending arrive in Phase 3.'],
     posts: ['Posts & Scheduling', 'Campaign drafts and Buffer scheduling with per-channel status arrive in Phase 3.'],
     marketplace: ['Marketplace', 'Listing drafts and buyer reply templates arrive in Phase 3. No automatic posting.'],
     video: ['Video Editing', 'Upload, cut-list review and background rendering arrive in Phase 3.'],
-    connections: ['Connections', 'Your own Gmail, Buffer and website accounts will be connected here. None are connected, and none ship with the product.'],
-    approvals: ['Approvals', 'Sends, posts and publishing will wait here for your review. Nothing in Phase 1 sends or publishes anything.'],
   };
   async function viewPlanned({ r, main }) {
     const [title, text] = PLANNED[r.module] ?? ['Not found', 'This page does not exist.'];

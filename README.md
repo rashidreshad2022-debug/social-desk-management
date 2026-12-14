@@ -6,8 +6,8 @@ Standalone, customer-owned edition of Social Desk, built and maintained with Cla
 
 A customer-owned web workspace. Each customer opens a one-time activation link, creates their own account and company, and works in the browser on desktop or phone. They never use the seller's ChatGPT, Gmail, Buffer or GitHub.
 
-**Working now:** login, multiple companies, roles and invitations, and **Quotes & Invoices** (Chat + Dashboard, PDF with logo).
-**Planned:** Team Work Center and Website (Phase 2); Email Desk, Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
+**Working now:** login, multiple companies, roles and invitations, **Quotes & Invoices** (Chat + Dashboard, PDF with logo), **Team Work Center** (Quick Assign, employee tasks, approve/return, files, weekly report), **Website Content Management** (WordPress: connect, section allow-list, drafts, approval, send) and a shared **Approvals** page.
+**Planned:** Email Desk, Posts & Scheduling, Marketplace and Video (Phase 3). WordPress sending is tested against a simulated site only until it is tried on a real test site. These are shown in the menu as *Planned*. They are not mock features.
 
 ## Requirements
 
@@ -19,7 +19,7 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 
 ```bash
 cd social-desk-management
-npm test                                  # 12 end-to-end tests
+npm test                                  # end-to-end tests (23)
 SD_DB_FILE=./demo.db npm start            # http://127.0.0.1:8080
 SD_DB_FILE=./demo.db node cli.mjs activation --email you@example.com --workspace "Demo"
 ```
@@ -38,7 +38,8 @@ Open the printed link and choose a password. Then:
 | `SD_BASE_URL` | Public HTTPS address, used in invitation links | request host |
 | `SD_SECURE_COOKIES` | Set `1` behind HTTPS | off |
 | `SD_PYTHON` | Python executable | `python3` |
-| `SD_BILLING_DIR` | Path to `billing.py` | repository path |
+| `SD_BILLING_DIR` | Path to `billing.py` | `vendor/billing` |
+| `SD_SECRET_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts website passwords. Keep it safe; losing it means reconnecting sites | none (connecting sites is refused) |
 
 ## Selling to a customer (seller steps)
 
