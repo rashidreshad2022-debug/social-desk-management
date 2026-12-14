@@ -4,3 +4,6 @@ node_modules/
 .env
 .env.*
 __pycache__/
+
+# Licence keys must never be committed
+*private-key*.json

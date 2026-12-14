@@ -1,0 +1,44 @@
+{
+  "kind": "invoice",
+  "currency": "CAD",
+  "number": "INV-DEMO-001",
+  "revision": "1",
+  "issued": "2026-12-10",
+  "until": "2026-12-24",
+  "demo": true,
+  "seller": {
+    "name": "Northline Window Studio (fictional)",
+    "address": "100 Sample Avenue, Toronto, ON",
+    "contact": "studio@example.com"
+  },
+  "buyer": {
+    "name": "Harbour Home (fictional)",
+    "address": "25 Sample Lane, Toronto, ON"
+  },
+  "place_of_supply": "Ontario (fictional example)",
+  "tax_confirmed": true,
+  "registrations": {
+    "GST/HST": "000000000RT0000"
+  },
+  "items": [
+    {
+      "description": "Custom window treatment and installation",
+      "quantity": "1",
+      "unit_price": "520.00",
+      "discount": "20.00",
+      "tax_status": "taxable",
+      "taxes": {
+        "HST": "13"
+      }
+    }
+  ],
+  "delivery": "Installation date to be agreed after approval.",
+  "terms": "Payment due within 14 days. CAD 100.00 already received in this example.",
+  "signatures": [
+    "supplier",
+    "customer"
+  ],
+  "quote_reference": "Q-DEMO-001 revision 1",
+  "payments_received": "100.00",
+  "payment_instructions": "Fictional example only. Do not send payment."
+}

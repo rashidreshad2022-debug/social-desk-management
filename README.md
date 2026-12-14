@@ -1,5 +1,7 @@
 # Social Desk Management
 
+> **Main edition: Claude plugin** — see [claude-plugin/README.md](claude-plugin/README.md). Customers install it inside their own Claude; no server needed. Install in Claude Code: `/plugin install social-desk-management --marketplace rashidreshad2022-debug/social-desk-management`. The web app below is an optional second edition.
+
 Standalone, customer-owned edition of Social Desk, built and maintained with Claude. It is separate from the original `social-desk` repository (ChatGPT edition), which is not changed from here.
 
 ## Social Desk Dashboard — Phase 1

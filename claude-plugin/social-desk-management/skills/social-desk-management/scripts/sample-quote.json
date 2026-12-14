@@ -1,0 +1,14 @@
+{
+  "kind": "quote", "currency": "CAD", "number": "Q-DEMO-001", "revision": "1",
+  "issued": "2026-12-09", "until": "2026-12-23", "demo": true,
+  "seller": {"name": "Northline Window Studio (fictional)", "address": "100 Sample Avenue, Toronto, ON", "contact": "studio@example.com"},
+  "buyer": {"name": "Harbour Home (fictional)", "address": "25 Sample Lane, Toronto, ON"},
+  "place_of_supply": "Ontario (fictional example)", "tax_confirmed": true,
+  "registrations": {"GST/HST": "000000000RT0000"},
+  "items": [
+    {"description": "Custom window treatment and installation", "quantity": "1", "unit_price": "520.00", "discount": "20.00", "tax_status": "taxable", "taxes": {"HST": "13"}}
+  ],
+  "delivery": "Installation date to be agreed after approval.",
+  "terms": "Includes installation for one window. Wall repairs and electrical work are excluded. Payment due 14 days after invoicing. Any scope change needs written approval.",
+  "signatures": ["supplier", "customer"]
+}

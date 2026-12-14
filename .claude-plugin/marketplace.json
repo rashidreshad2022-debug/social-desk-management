@@ -1,0 +1,8 @@
+{
+  "name": "social-desk",
+  "owner": { "name": "Rashid Reshad" },
+  "description": "Social Desk Management for Claude",
+  "plugins": [
+    { "name": "social-desk-management", "source": "./claude-plugin/social-desk-management", "description": "Business workspace inside your own Claude, with typing and voice. Activation code required." }
+  ]
+}
