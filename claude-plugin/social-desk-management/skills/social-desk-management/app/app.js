@@ -6,7 +6,7 @@
 {
   const $app = document.getElementById('app');
   const S = { db: null, user: null, dict: null, sample: null, dl: null, mcp: null, desktop: null, me: null, role: 'owner', canWrite: true,
-    settings: {}, members: {}, docs: [], tasks: [], drafts: [], activity: [], loaded: {}, profiles: {} };
+    settings: {}, members: {}, docs: [], tasks: [], drafts: [], activity: [], feedback: [], loaded: {}, profiles: {} };
 
   // ---------- small helpers ----------
   function h(tag, attrs, ...kids) {
@@ -210,10 +210,13 @@
         links.push(h('a', { class: 'sub', href: `#${sk}`, 'aria-current': view === sk || (sk === key && view.startsWith(key + '-item')) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
       }
     }
-    const main = h('main', { id: 'main' }, h('button', { class: 'menu-btn', onclick: () => { navOpen = !navOpen; render(); } }, '☰ Menu'));
+    const main = h('main', { id: 'main' });
+    const hctx = homeCtx(view);
     $app.replaceChildren(h('div', { class: 'shell' },
-      h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, S.settings.legal_name || 'Social Desk Management'), ...links,
-        h('div', { class: 'who' }, S.profiles[S.me]?.name || 'Signed in', h('br'), h('span', { class: 'hint' }, `Role: ${S.role}`))), main));
+      h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, 'Social Desk Management'), ...links,
+        h('div', { class: 'who' }, S.profiles[S.me]?.name || 'Signed in', h('br'), h('span', { class: 'hint' }, `Role: ${S.role}`))),
+      h('div', { class: 'sd-scrim', onclick: () => { navOpen = false; render(); } }),
+      h('div', { class: 'sd-col-main' }, Home.header(hctx), main), Home.tabbar(hctx)));
     if (!S.db) { add(main, notice('warn', 'Records cannot be saved in this view (signed out, or the page is not in Claude). Open it from your Claude account.')); return; }
     const V = {
       home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
@@ -232,28 +235,87 @@
   window.addEventListener('hashchange', () => { lastHash = null; render(); });
   const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
 
-  // ---------- Home: one command box for all seven sections ----------
+  // ---------- Home: the shared Home design (home.js), fed live from this workspace's records ----------
+  const Home = window.SocialDeskHome;
+  const DRAFT_MOD = { article: 'website', email: 'email', post: 'posts', listing: 'marketplace', video: 'video' };
+  const ROUTE_OF = { billing: 'billing', team: 'team', website: 'website', email: 'email', posts: 'posts', marketplace: 'marketplace', video: 'video' };
+  const lastPay = (d) => (d.payments ?? []).map((p) => p.on).filter(Boolean).sort().pop();
+  // Every record of the seven sections, in the one shape the Home page and its reports read.
+  function homeItems() {
+    const docs = S.role === 'staff' ? [] : S.docs.map((d) => {
+      const paid = (d.payments ?? []).reduce((a, p) => a + p.cents, 0);
+      return { id: d.id, module: 'billing', kind: d.kind, title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} ${d.number ?? '(draft)'} · ${d.client?.name ?? ''}`, detail: d.client?.contact,
+        link: `#billing-item--${d.id}`, state: { draft: 'draft', issued: 'open', sent: 'open', accepted: 'done', paid: 'done', void: 'cancelled' }[d.status] ?? 'open',
+        created: d.created ?? d.issued_at ?? d.updated, done: d.status === 'paid' ? (lastPay(d) ?? d.updated) : d.status === 'accepted' ? d.updated : null,
+        due: d.kind === 'invoice' ? d.until : null, payments: (d.payments ?? []).map((p) => ({ cents: p.cents, on: p.on })), balance: (d.total ?? 0) - paid, updated: d.updated };
+    });
+    const tasks = visibleTasks().map((t) => ({ id: t.id, module: 'team', title: t.title, detail: `${t.assignee_name ?? ''} ${t.project ?? ''}`, link: `#team-item--${t.id}`,
+      state: { awaiting_approval: 'review', completed: 'done', cancelled: 'cancelled' }[t.status] ?? 'open', created: t.created, updated: t.updated,
+      done: t.status === 'completed' ? ([...(t.history ?? [])].reverse().find((e) => e.kind === 'approve')?.at ?? t.updated) : null, due: t.due }));
+    const drafts = S.role === 'staff' ? [] : S.drafts.filter((d) => DRAFT_MOD[d.module]).map((d) => ({ id: d.id, module: DRAFT_MOD[d.module], title: d.title || '(untitled)', detail: JSON.stringify(d.data ?? {}),
+      link: `#${MOD[d.module].route}-item--${d.id}`, state: { ready_for_review: 'review' }[d.status] ?? d.status, created: d.created, updated: d.updated,
+      done: d.status === 'done' ? d.done?.at ?? d.updated : null, sold: !!d.done?.sold_at }));
+    return [...docs, ...tasks, ...drafts];
+  }
+  function homeModel() {
+    const items = homeItems();
+    const ago = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) : '');
+    const approvals = manager() ? [
+      ...S.drafts.filter((d) => d.status === 'ready_for_review' && DRAFT_MOD[d.module]).map((d) => ({ title: d.title, meta: `${MOD[d.module].name} · ready for review since ${ago(d.updated)}`, link: `#${MOD[d.module].route}-item--${d.id}`, at: d.updated })),
+      ...S.tasks.filter((t) => t.status === 'awaiting_approval').map((t) => ({ title: t.title, meta: `Team Work Center · sent by ${t.assignee_name || nameOf(t.assignee)} · ${ago(t.updated)}`, link: `#team-item--${t.id}`, at: t.updated })),
+      ...S.docs.filter((d) => d.status === 'draft').map((d) => ({ title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} draft · ${d.client?.name ?? ''}`, meta: `Quotes & Invoices · not issued yet · ${ago(d.updated)}`, link: `#billing-item--${d.id}`, at: d.updated })),
+    ].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')) : [];
+    return {
+      company: { name: S.settings.legal_name || '', contact: S.settings.contact || '', address: S.settings.address || '', logo: S.settings.logo ? `data:image/png;base64,${S.settings.logo}` : null },
+      user: { name: S.profiles[S.me]?.name || 'You', role: S.role },
+      items, approvals,
+      activity: S.role === 'staff' ? [] : S.activity.map((a) => ({ at: a.at, who: nameOf(a.by), action: a.action, target: a.target })),
+      feedback: S.feedback.map((f) => ({ client: f.client, stars: Number(f.stars) || 0, text: f.text, at: f.at })).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')),
+      connectors: [
+        { name: 'Gmail (Email Desk)', i: '@', tone: S.mcp ? 'ok' : 'off', status: S.mcp ? 'Approved emails become drafts in your Gmail' : 'Not available in this view', action: 'Manage', link: '#connections' },
+        { name: 'WordPress (Website)', i: 'W', tone: 'hand', status: 'Publish through Claude chat or by hand', action: 'How', link: '#connections' },
+        { name: 'Social accounts (Posts)', i: 'S', tone: 'hand', status: 'You post by hand; Buffer through Claude chat', action: 'How', link: '#connections' },
+        { name: 'Video files', i: '▶', tone: 'hand', status: 'Rendered in a Claude chat, original kept', action: 'How', link: '#connections' },
+      ],
+    };
+  }
+  function homeCtx(current) {
+    const model = homeModel();
+    return {
+      model, current, staff: S.role === 'staff', canManage: manager(),
+      modules: S.role === 'staff' ? ['team'] : Object.keys(ROUTE_OF),
+      bellCount: manager() ? model.approvals.length : null,
+      routes: { home: 'home', module: (k) => ROUTE_OF[k], newTask: 'team-assign', newVideo: 'video-new', approvals: 'approvals', settings: 'settings', activity: S.role === 'staff' ? null : 'activity', connections: 'connections' },
+      go, openMenu: () => { navOpen = true; render(); },
+      searchItems: async () => model.items,
+      quick: S.role === 'staff' ? [['Settings', 'settings']] : [['People & roles', 'settings'], ['Approvals', 'approvals'], ['Activity log', 'activity'], ['Your data & export', 'settings']],
+    };
+  }
   function viewHome(main) {
-    const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
-    const out = h('div');
-    const go2 = h('button', { class: 'primary' }, 'Prepare it');
-    go2.addEventListener('click', busy(go2, () => routeCommand(box.value, out)));
+    const ctx = homeCtx('home');
+    if (manager()) {
+      const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
+      const out = h('div');
+      const go2 = h('button', { class: 'primary' }, 'Prepare it');
+      go2.addEventListener('click', busy(go2, () => routeCommand(box.value, out)));
+      ctx.commandBox = h('div', {}, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box), h('div', { class: 'row' }, go2), out);
+    }
     const week = plusDays(7);
-    const due = S.tasks.filter((t) => !['completed', 'cancelled'].includes(t.status) && (S.role !== 'staff' || t.assignee === S.me) && (!t.due || t.due <= week))
-      .sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
-    const owed = S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status)).reduce((a, d) => a + (d.total ?? 0) - (d.payments ?? []).reduce((x, p) => x + p.cents, 0), 0);
-    add(main, h('h1', {}, 'Social Desk Management'), h('p', { class: 'sub-title' }, `${S.settings.legal_name || 'Set your company details in Settings'} · ${S.role}`),
-      h('div', { class: 'card command' }, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box), h('div', { class: 'row' }, go2), out),
-      S.role === 'staff' ? null : h('div', { class: 'tiles' },
-        tile(S.docs.filter((d) => d.status === 'draft').length, 'Quote/invoice drafts'),
-        tile(S.docs.filter((d) => d.kind === 'quote' && ['issued', 'sent'].includes(d.status)).length, 'Quotes awaiting answer'),
-        tile(S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status) && d.until < today()).length, 'Overdue invoices'),
-        tile(money(owed), 'Outstanding balance'),
-        tile(S.tasks.filter((t) => t.status === 'awaiting_approval').length + S.drafts.filter((d) => d.status === 'ready_for_review').length, 'Waiting for approval'),
-        tile(S.drafts.filter((d) => d.status === 'approved').length, 'Approved, to do')),
-      h('h2', {}, S.role === 'staff' ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(due.slice(0, 10)),
-      S.role === 'staff' ? null : [h('h2', {}, 'Recent quotes & invoices'), docTable([...S.docs].sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? '')).slice(0, 5))],
-      installBox());
+    const due = visibleTasks().filter((t) => !['completed', 'cancelled'].includes(t.status) && (!t.due || t.due <= week)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    ctx.extra = h('section', { class: 'sd-card' }, h('div', { class: 'sd-card-head' }, h('h2', {}, S.role === 'staff' ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), h('a', { class: 'sd-link', href: '#team' }, 'All tasks')), taskTable(due.slice(0, 8)), installBox());
+    ctx.loading = !S.loaded.tasks;
+    ctx.voice = voice;
+    ctx.download = async (filename, blob) => { if (!S.dl) { toast('warn', 'Downloads are not available in this view.'); return; } await S.dl.save({ filename, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.')); };
+    ctx.saveFeedback = async (f) => { const ref = await S.db.collection('feedback').add({ ...f, at: nowIso(), by: S.me }); await log('feedback.create', ref?.id ?? null); };
+    if (['owner', 'admin'].includes(S.role)) {
+      ctx.logoHint = 'PNG, square, up to 150 KB';
+      ctx.uploadLogo = async (fl) => {
+        if (fl.type !== 'image/png' || fl.size > 150 * 1024) throw new Error('Use a PNG of 150 KB or less.');
+        const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+        await save('settings/company', { ...S.settings, logo: b64, updated: nowIso() }); await log('company.logo');
+      };
+    }
+    Home.render(main, ctx);
   }
 
   // Command routing: the local parsers first (no AI needed), Claude only when they cannot tell.
@@ -1064,5 +1126,6 @@
     listen('tasks', S.db.collection('tasks'), (rows) => { S.tasks = rows; resolveNames(rows.flatMap((t) => (t.history ?? []).map((e) => e.by))).then(render); });
     listen('drafts', S.db.collection('drafts'), (rows) => { S.drafts = rows; });
     listen('activity', S.db.collection('activity').orderBy('at', 'desc').limit(200), (rows) => { S.activity = rows; resolveNames(rows.map((a) => a.by)); });
+    listen('feedback', S.db.collection('feedback'), (rows) => { S.feedback = rows; });
   })();
 }

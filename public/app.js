@@ -149,37 +149,86 @@
     logout.addEventListener('click', busy(logout, async () => { await api('/api/logout', { method: 'POST', body: {} }); location.hash = ''; location.reload(); }));
     const nav = h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, 'Social Desk Management'), switcher, ...links,
       h('div', { class: 'who' }, me.user.name, h('br'), h('span', { class: 'hint' }, me.user.email), logout));
-    const main = h('main', { id: 'main' }, h('button', { class: 'menu-btn', 'aria-expanded': String(navOpen), onclick: () => { navOpen = !navOpen; render(); } }, '☰ Menu'));
-    $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
+    const main = h('main', { id: 'main' });
+    const cached = homeCache?.cid === company.id ? homeCache.data : null;
+    let head = Home.header(homeCtx(company, r, cached));
+    $app.replaceChildren(h('div', { class: 'shell' }, nav, h('div', { class: 'sd-scrim', onclick: () => { navOpen = false; render(); } }),
+      h('div', { class: 'sd-col-main' }, head, main), Home.tabbar(homeCtx(company, r, cached))));
+    // Other pages keep the header's search and approvals count fresh without waiting for Home.
+    if (r.module !== 'home' && company.licence_active && (!cached || Date.now() - homeCache.at > 30_000)) {
+      loadHome(company).then((data) => { if (route().company === company.id && head.isConnected) { const n = Home.header(homeCtx(company, route(), data)); head.replaceWith(n); head = n; } }).catch(() => {});
+    }
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
     const view = { home: viewHome, billing: viewBilling, team: viewTeam, website: viewWebsite, email: (c) => viewDrafts(c, 'email'), posts: (c) => viewDrafts(c, 'post'), marketplace: (c) => viewDrafts(c, 'listing'), video: viewVideo, approvals: viewApprovals, connections: viewConnections, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
-  // ---------- Home ----------
-  async function viewHome({ company, main }) {
-    const s = await api(`/api/companies/${company.id}/summary`);
+  // ---------- Home: the shared Home design (home.js), fed from /home with every section's records ----------
+  const Home = window.SocialDeskHome;
+  let homeCache = null;
+  async function loadHome(company) {
+    const data = await api(`/api/companies/${company.id}/home`);
+    homeCache = { cid: company.id, data, at: Date.now() };
+    return data;
+  }
+  const MANAGE = ['owner', 'admin', 'manager'];
+  function homeCtx(company, r, data) {
+    const P = (...p) => `/c/${company.id}/${p.join('/')}`;
     const staff = company.role === 'staff';
-    const canWrite = ['owner', 'admin', 'manager'].includes(company.role);
-    let command = null;
-    if (canWrite) {
+    const d = data ?? { company: { name: company.name }, items: [], approvals: [], activity: [], feedback: [], connections: { gmail: { connected: false }, sites: [] } };
+    const gm = d.connections.gmail;
+    const sites = d.connections.sites;
+    const model = {
+      company: { name: d.company.name || company.name, contact: d.company.contact, address: d.company.address, logo: d.company.has_logo ? `/api/companies/${company.id}/logo?v=${homeCache?.at ?? 0}` : null },
+      user: { name: me.user.name, role: company.role }, items: d.items, approvals: d.approvals, activity: d.activity, feedback: d.feedback,
+      connectors: [
+        { name: 'Gmail (Email Desk)', i: '@', tone: gm.connected ? 'ok' : 'off', status: gm.connected ? `Connected · ${gm.account}` : 'Not connected', action: gm.connected ? 'Manage' : 'Connect', link: `#${P('connections')}` },
+        { name: 'WordPress (Website)', i: 'W', tone: sites.length ? 'ok' : 'off', status: sites.length ? `${sites.length} connected · ${sites.join(', ')}` : 'Not connected', action: sites.length ? 'Manage' : 'Connect', link: `#${P('website', 'connect')}` },
+        { name: 'Social accounts (Posts)', i: 'S', tone: 'hand', status: 'You post by hand until Buffer is connected', action: 'How', link: `#${P('connections')}` },
+        { name: 'Video rendering', i: '▶', tone: 'ok', status: 'Built in: renders on your server', action: 'Open', link: `#${P('video')}` },
+      ],
+    };
+    const current = r.module === 'home' ? 'home' : r.module === 'approvals' ? 'approvals' : r.module === 'settings' ? 'settings' : r.module;
+    return {
+      model, current, staff, canManage: MANAGE.includes(company.role),
+      modules: staff ? ['team'] : ['billing', 'team', 'website', 'email', 'posts', 'marketplace', 'video'],
+      bellCount: MANAGE.includes(company.role) && data ? d.approvals.length : null,
+      routes: { home: P('home'), module: (k) => P(k), newTask: P('team', 'assign'), newVideo: P('video'), approvals: P('approvals'), settings: P('settings'),
+        activity: MANAGE.includes(company.role) ? P('activity') : null, connections: P('connections') },
+      go: (hash) => { location.hash = hash; }, openMenu: () => { navOpen = true; render(); },
+      searchItems: async () => (homeCache?.cid === company.id ? homeCache.data.items : (await loadHome(company)).items),
+      quick: staff ? [['Settings', P('settings')]] : [['People & invitations', P('settings')], ['Approvals', P('approvals')], ['Activity log', P('activity')], ['Export your data', P('settings')]],
+    };
+  }
+  async function viewHome({ company, r, main }) {
+    const data = await loadHome(company);
+    document.querySelector('.sd-header')?.replaceWith(Home.header(homeCtx(company, r, data)));
+    const ctx = homeCtx(company, r, data);
+    if (ctx.canManage) {
       const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
       const out = h('div');
       const prep = h('button', { class: 'primary' }, 'Prepare it');
       prep.addEventListener('click', busy(prep, () => routeCommand(company, box.value, out)));
-      command = h('div', { class: 'card command' }, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box, 'Speak'), h('div', { class: 'row' }, prep), out);
+      ctx.commandBox = h('div', {}, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box, 'Speak'), h('div', { class: 'row' }, prep), out);
     }
-    add(main, h('h1', {}, 'Home'), h('p', { class: 'sub-title' }, `${company.name} · signed in as ${company.role}`), command,
-      staff ? null : h('div', { class: 'tiles' },
-        tile(s.drafts, 'Quote/invoice drafts'), tile(s.open_quotes, 'Quotes awaiting answer'), tile(s.overdue, 'Overdue invoices'), tile(money(s.outstanding_cents), 'Outstanding balance'),
-        s.tasks_awaiting_approval != null ? tile(s.tasks_awaiting_approval, 'Tasks awaiting your approval') : null),
-      h('h2', {}, staff ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(company, s.tasks_due),
-      staff ? null : h('h2', {}, 'Recent quotes & invoices'), staff ? null : docTable(company, s.recent),
-      h('h2', {}, 'Modules'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'Status in this app'))),
-        h('tbody', {}, me.modules.map((m) => h('tr', {}, h('td', {}, h('a', { href: `#/c/${company.id}/${m.key}` }, m.name)),
-          h('td', {}, h('span', { class: `badge ${m.state}` }, m.state === 'live' ? 'Working' : `Planned · Phase ${m.phase}`), m.note ? h('div', { class: 'hint' }, m.note) : null))))),
-      installBox());
+    const week = plusDays(7);
+    const s = await api(`/api/companies/${company.id}/summary`);
+    ctx.extra = h('section', { class: 'sd-card' }, h('div', { class: 'sd-card-head' }, h('h2', {}, ctx.staff ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), h('a', { class: 'sd-link', href: `#/c/${company.id}/team` }, 'All tasks')),
+      taskTable(company, s.tasks_due.filter((t) => !t.due_on || t.due_on <= week)), installBox());
+    ctx.voice = (field) => voice(field, 'Speak');
+    ctx.download = async (filename, blob) => { const url = URL.createObjectURL(blob); const a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000); };
+    ctx.saveFeedback = async (f) => { await api(`/api/companies/${company.id}/feedback`, { method: 'POST', body: f }); render(); };
+    if (['owner', 'admin'].includes(company.role)) {
+      ctx.logoHint = 'PNG or JPEG, up to 5 MB';
+      ctx.uploadLogo = async (fl) => {
+        if (!['image/png', 'image/jpeg'].includes(fl.type) || fl.size > 5_000_000) throw new Error('Use a PNG or JPEG of 5 MB or less.');
+        const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+        await api(`/api/companies/${company.id}/logo`, { method: 'POST', body: { logo_b64: b64 } });
+        render();
+      };
+    }
+    Home.render(main, ctx);
   }
 
   // Home command routing: the same rules as the Claude edition. Local rules first (no AI needed);

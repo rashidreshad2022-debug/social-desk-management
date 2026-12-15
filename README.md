@@ -107,3 +107,16 @@ Open the printed link and choose a password. Then:
 - Passwords are hashed with scrypt. Sessions last 12 hours and use HttpOnly + SameSite=Strict cookies. Every change needs a CSRF token. After 5 failed sign-ins, the account is locked for 5 minutes.
 - Nothing is sent or published by this phase. Invitation links are displayed for you to share yourself.
 - This phase does not claim legal e-signing, payment collection, tax advice or Canadian data residency.
+
+## Home page (both editions)
+
+Both editions share one Home page and layout: `shared/home.js` and `shared/home.css`, copied into `public/` and the Claude edition's `app/` by `npm run build` (a test checks the copies are current).
+
+- **Overview** for this week, this month, any year or all years: tasks completed, videos produced, posts published, overdue tasks, each compared with the previous period.
+- **Your workspace:** the seven tools with live counts (unpaid invoices, open tasks, items in progress, posts ready to post, listings live).
+- **Settings & connections:** company profile and logo, connection states, everything waiting for approval (each opens the item; nothing is approved from Home), quick links.
+- **Reports:** completed work per week, month or year (all sections or one), recent activity, a report by section for the chosen period (new, completed, waiting, open, overdue, payments recorded), task status, and **Download report** (CSV).
+- **Client feedback:** recorded by managers (typed or spoken), with the average rating.
+- **Search** in the header across every section's records; the bell counts items waiting for approval; on phones a bottom tab bar (Home, Tools, Approvals, Reports, Settings).
+
+Home page data: the web edition serves `GET /api/companies/<id>/home` (staff get only their own tasks) and `POST /api/companies/<id>/feedback`; the Claude edition builds the same data from its live database, so every number updates as records change.

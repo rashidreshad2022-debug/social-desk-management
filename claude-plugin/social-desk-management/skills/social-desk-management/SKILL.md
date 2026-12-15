@@ -22,7 +22,7 @@ Reply in the person's language. Many customers write in Dari/Farsi or English.
 When the person asks to install, set up or open Social Desk Management:
 
 1. List this person's own artifacts and look for one titled **Social Desk Management**. If one exists, give its link and stop.
-2. If none exists, publish a new artifact **from the files** in this skill's `app/` folder: `index.html`, `app.js`, `app.css`, `parser.js` and `licence.js`, each served under its own name. Use the title **Social Desk Management** and the icon `briefcase`. Do not change the files. In particular, never change `licence.js`.
+2. If none exists, publish a new artifact **from the files** in this skill's `app/` folder: `index.html`, `app.js`, `app.css`, `home.js`, `home.css`, `parser.js` and `licence.js`, each served under its own name. Use the title **Social Desk Management** and the icon `briefcase`. Do not change the files. In particular, never change `licence.js`.
 3. Declare its capabilities with this exact declaration:
    ```json
    {"db":{"rules":[{"path":"settings","read":"view","write":"admin"},{"path":"members","read":"view","write":"admin"}]},

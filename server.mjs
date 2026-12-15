@@ -11,12 +11,14 @@ import * as drafts from './lib/drafts.mjs';
 import * as video from './lib/video.mjs';
 import * as ai from './lib/ai.mjs';
 import * as gmail from './lib/gmail.mjs';
+import * as home from './lib/home.mjs';
 import { createReadStream } from 'node:fs';
 import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js',
-  '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg' };
+  '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg',
+  '/home.js': 'home.js', '/home.css': 'home.css' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -59,6 +61,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   db.exec(drafts.DRAFTS_SCHEMA);
   db.exec(video.VIDEO_SCHEMA);
   db.exec(gmail.GMAIL_SCHEMA);
+  db.exec(home.HOME_SCHEMA);
   video.markInterrupted(db);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -454,6 +457,13 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (!r.changes) throw new HttpError(404, 'No open invitation with that id.');
       audit(db, { company: cid, user: user.id, action: 'invitation.revoke', target: rv[1] });
       return send(200, { ok: true });
+    }
+    // ---- Home: all seven sections' records for the overview, cards and reports ----
+    if (sub === '/home' && req.method === 'GET') {
+      return send(200, home.homeData(db, { companyId: cid, user, role: company.role, gmail: gmail.status(db, cid), company }));
+    }
+    if (sub === '/feedback' && req.method === 'POST') {
+      return send(201, home.addFeedback(db, { companyId: cid, user, role: company.role, input: json }));
     }
     if (sub === '/activity' && req.method === 'GET') {
       need(WRITE);
