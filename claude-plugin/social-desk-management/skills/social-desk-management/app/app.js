@@ -223,7 +223,7 @@
     if (!S.db) { add(main, notice('warn', 'Records cannot be saved in this view (signed out, or the page is not in Claude). Open it from your Claude account.')); return; }
     const V = {
       home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-settings': billingSettings, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
-      team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'team-report': teamReport,
+      team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'task-answer': () => teamTask(main, id, true), 'team-report': teamReport,
       approvals: viewApprovals, activity: viewActivity, settings: viewSettings, connections: viewConnections,
     };
     for (const m of Object.keys(MOD)) { V[MOD[m].route] = () => draftList(main, m); V[`${MOD[m].route}-new`] = () => draftEditor(main, m, null); V[`${MOD[m].route}-item`] = () => draftItem(main, m, id); }
@@ -664,9 +664,10 @@
     }
     return taskFiles[tid].rows;
   }
-  function teamTask(main, id) {
+  // asReceiver: opened from a task link (#task-answer--<id>): always the receiver's page, whoever opens it.
+  function teamTask(main, id, asReceiver = false) {
     const t = S.tasks.find((x) => x.id === id);
-    if (!t || (S.role === 'staff' && t.assignee !== S.me)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
+    if (!t || (S.role === 'staff' && t.assignee !== S.me && !asReceiver)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
     if (location.hash.endsWith('--edit')) return taskEdit(main, t);
     const files = filesOf(t.id);
     const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf,audio/*', });
@@ -687,7 +688,10 @@
       if (S.dl) await S.dl.save({ filename: f.name, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.'));
       else toast('warn', 'Downloads are not available in this view.');
     };
-    const mine = t.assignee === S.me;
+    const mine = t.assignee === S.me || (asReceiver && S.role !== 'viewer');
+    // Answers from the task link are recorded as the receiver's (and who pressed the button, if someone else).
+    const actor = asReceiver ? t.assignee : S.me;
+    const via = asReceiver && S.me !== t.assignee ? S.me : null;
     const ref = S.db.doc(`tasks/${t.id}`);
     const out = h('div');
     const move = (label, to, kind, ask, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, async () => {
@@ -709,7 +713,7 @@
         if (v === 'comment' && !msgText) { o.replaceChildren(notice('error', 'Write or say your comment.')); return; }
         const kind = { done: 'submit', partial: 'partial', failed: 'failed', comment: 'message' }[v];
         const status = v === 'done' ? 'awaiting_approval' : v === 'comment' ? t.status : 'in_progress';
-        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind, text: msgText }] });
+        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: actor, ...(via ? { via } : {}), kind, text: msgText }] });
         await log(`task.${kind}`, t.id);
         toast('ok', 'Your answer was sent.');
       }));
@@ -721,8 +725,9 @@
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
     const fromName = t.from_name || nameOf(t.from ?? t.by);
     const filesCard = files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null;
-    const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
-    if (!manager()) {
+    const who = (e) => (e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)) + (e.via ? ` (entered by ${nameOf(e.via)})` : '');
+    const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${who(e)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
+    if (!manager() || asReceiver) {
       // The receiver sees the task alone: who it is from, what to do, by when, and how to answer.
       document.body.classList.add('rcv-mode');
       add(main, h('div', { class: 'rcv-wrap' }, h('p', { class: 'muted' }, `Task from ${fromName} · ${S.settings.legal_name ?? ''}`),
@@ -734,13 +739,13 @@
         out, answerCard,
         mine && S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Attach a voice note or file'), h('label', { for: 'tf' }, `Photo, PDF or voice recording (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
         filesCard, historyCard,
-        h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
+        asReceiver && manager() ? h('p', { class: 'hint' }, 'You are seeing the receiver\'s page. ', h('a', { href: `#team-item--${t.id}` }, 'Back to the manager\'s view')) : h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
       return;
     }
     add(main, h('a', { href: '#team' }, '← Tasks'), h('h1', {}, `${t.title} `, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
       h('p', { class: 'sub-title' }, `From ${fromName} to ${t.assignee_name || nameOf(t.assignee)}${t.due ? ` · deadline ${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`),
-      manager() && !['completed', 'cancelled'].includes(t.status) ? AS.linkCard({ title: `Send to ${t.assignee_name || nameOf(t.assignee)}`, link: S.settings.app_url ? `${S.settings.app_url.replace(/#.*$/, '')}#team-item--${t.id}` : null,
-        hint: 'They open it, see the task, and answer: done, partly done or could not do it, with a comment or a voice note. It works for people you shared this app with (Share → Contributor) and gave a role in Settings → People.',
+      manager() && !['completed', 'cancelled'].includes(t.status) ? AS.linkCard({ title: `Send to ${t.assignee_name || nameOf(t.assignee)}`, link: S.settings.app_url ? `${S.settings.app_url.replace(/#.*$/, '')}#task-answer--${t.id}` : null,
+        hint: 'The link opens the receiver\'s page: the task alone, with Done, Partly done, Could not do it or a comment, and a message. The answer comes back here, on Home and in Reports. It opens for people who can open this app (shared with them as Contributor).',
         noLink: h('p', { class: 'hint' }, 'To make task links, paste this app\'s own link once in Settings → "Link to this app" (from the Share menu: Copy link).') }) : null,
       answerCard, t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
       h('div', { class: 'row' },
@@ -751,7 +756,7 @@
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
         h('label', { for: 'tf' }, `Attach a photo, PDF or voice note (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
       files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
-      h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`))));
+      historyCard);
   }
   function teamReport(main) {
     if (!manager()) { add(main, notice('info', 'Only managers see the report.')); return; }
@@ -764,7 +769,7 @@
       const inv = S.docs.filter((d) => d.kind === 'invoice' && d.status !== 'void' && inR(d.issued_at));
       const pays = S.docs.flatMap((d) => d.payments ?? []).filter((p) => p.on >= from.value && p.on <= to.value);
       box.replaceChildren(h('div', { class: 'tiles' }, tile(ev.filter((e) => e.kind === 'assigned' && inR(e.at)).length, 'Tasks assigned'), tile(ev.filter((e) => e.kind === 'approve' && inR(e.at)).length, 'Tasks completed'),
-        tile(ev.filter((e) => e.kind === 'return' && inR(e.at)).length, 'Returned'), tile(S.tasks.filter((t) => t.due && t.due < today() && !['completed', 'cancelled'].includes(t.status)).length, 'Overdue now'),
+        tile(ev.filter((e) => e.kind === 'return' && inR(e.at)).length, 'Returned'), tile(ev.filter((e) => e.kind === 'partial' && inR(e.at)).length, 'Reported partly done'), tile(ev.filter((e) => e.kind === 'failed' && inR(e.at)).length, 'Could not be done'), tile(S.tasks.filter((t) => t.due && t.due < today() && !['completed', 'cancelled'].includes(t.status)).length, 'Overdue now'),
         tile(inv.length, 'Invoices issued'), tile(money(inv.reduce((a, d) => a + (d.total ?? 0), 0)), 'Invoiced'), tile(money(pays.reduce((a, p) => a + p.cents, 0)), 'Payments recorded')),
       h('p', { class: 'hint' }, 'Counts come only from records in this workspace. Payments are those recorded by hand.'));
     };

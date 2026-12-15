@@ -584,7 +584,7 @@
       try {
         const r = await api(`/api/companies/${company.id}/team/report?from=${from.value}&to=${to.value}`);
         box.replaceChildren(
-          h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.overdue_now, 'Overdue now')),
+          h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.partly_done, 'Reported partly done'), tile(r.tasks.could_not, 'Could not be done'), tile(r.tasks.overdue_now, 'Overdue now')),
           h('h2', {}, 'By person'), h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
             h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))),
           h('h2', {}, 'Sales follow-up'), h('div', { class: 'tiles' }, tile(r.sales.quotes_issued, 'Quotes issued'), tile(r.sales.invoices_issued, 'Invoices issued'), tile(money(r.sales.invoiced_cents), 'Invoiced (not void)'), tile(money(r.sales.payments_recorded_cents), `Payments recorded (${r.sales.payments_recorded})`)),

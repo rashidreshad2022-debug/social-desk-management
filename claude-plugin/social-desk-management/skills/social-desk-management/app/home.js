@@ -161,7 +161,7 @@
     upload: 'uploaded', cuts: 'cut list saved', approve_cuts: 'cut list approved', render: 'render started', delete: 'deleted', connect: 'connected',
     disconnect: 'disconnected', export: 'exported', logo: 'logo updated', activate: 'activated', add: 'added', role: 'role changed', set: 'updated',
     draft: 'drafted', accept: 'accepted', revoke: 'revoked', download: 'downloaded', assigned: 'assigned',
-    customer_accepted: 'accepted by the customer', customer_declined: 'declined by the customer', customer_confirmed: 'confirmed by the customer', customer_rejected: 'rejected by the customer', customer_viewed: 'opened by the customer', link: 'customer link created' };
+    customer_accepted: 'accepted by the customer', customer_declined: 'declined by the customer', customer_confirmed: 'confirmed by the customer', customer_rejected: 'rejected by the customer', partial: 'reported partly done', failed: 'reported as could not be done', viewed: 'opened by the person', message: 'comment added', customer_viewed: 'opened by the customer', link: 'customer link created' };
   function describe(action, title) {
     const [noun, ...rest] = String(action || '').split('.');
     const verb = rest.join('_');
