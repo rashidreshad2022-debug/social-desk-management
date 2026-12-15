@@ -127,3 +127,21 @@ test('both editions ship the same Home page files, loaded by their pages', () =>
   assert.match(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /home\.js[\s\S]*app\.js/);
   assert.match(readFileSync(new URL(`${app}index.html`, import.meta.url), 'utf8'), /home\.css[\s\S]*home\.js[\s\S]*app\.js/);
 });
+
+test('simple company profile: only the name is required; each form changes only its own fields', async () => {
+  const C = `/api/companies/${co}`;
+  assert.equal((await boss.req('PUT', C, { gst_hst: '000000000RT0000', default_terms: 'Net 14 (fictional)' })).status, 200);
+  assert.equal((await boss.req('PUT', C, { legal_name: 'Home Windows (fictional)', owner_name: '', phone: '', email: '', address: '' })).status, 200, 'name alone is enough');
+  assert.equal((await boss.req('PUT', C, { legal_name: '' })).status, 400);
+  assert.equal((await boss.req('PUT', C, { email: 'not-an-email' })).status, 400);
+  assert.equal((await boss.req('PUT', C, { phone: 'call me' })).status, 400);
+  assert.equal((await boss.req('PUT', C, { owner_name: 'Rashid (fictional)', phone: '+1 416 555 0100', email: 'office@home.example', address: '1 Sample Rd, Toronto' })).status, 200);
+  const c = (await boss.req('GET', C)).data;
+  assert.equal(c.owner_name, 'Rashid (fictional)');
+  assert.equal(c.contact, '+1 416 555 0100 · office@home.example', 'quotes and invoices print phone and email');
+  assert.equal(c.gst_hst, '000000000RT0000', 'saving the profile keeps the invoice settings');
+  assert.equal(c.default_terms, 'Net 14 (fictional)');
+  assert.equal((await staff.req('PUT', C, { legal_name: 'X' })).status, 403);
+  const h = (await boss.req('GET', P('/home'))).data.company;
+  assert.deepEqual([h.owner, h.phone, h.email], ['Rashid (fictional)', '+1 416 555 0100', 'office@home.example']);
+});

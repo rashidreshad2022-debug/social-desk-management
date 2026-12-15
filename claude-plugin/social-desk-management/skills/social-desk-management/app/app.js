@@ -179,7 +179,7 @@
   // ---------- shell ----------
   const NAV = [
     ['home', 'Home'],
-    ['billing', 'Quotes & Invoices', [['billing-chat', 'Chat'], ['billing', 'Dashboard']]],
+    ['billing', 'Quotes & Invoices', [['billing-chat', 'Chat'], ['billing', 'Dashboard'], ['billing-settings', 'Invoice settings']]],
     ['team', 'Team Work Center', [['team-assign', 'Quick Assign'], ['team', 'Tasks'], ['team-report', 'Weekly report']]],
     ['website', 'Website Content', [['website-new', 'New article'], ['website', 'Articles']]],
     ['email', 'Email Desk', [['email-new', 'New email'], ['email', 'Drafts']]],
@@ -219,7 +219,7 @@
       h('div', { class: 'sd-col-main' }, Home.header(hctx), main), Home.tabbar(hctx)));
     if (!S.db) { add(main, notice('warn', 'Records cannot be saved in this view (signed out, or the page is not in Claude). Open it from your Claude account.')); return; }
     const V = {
-      home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
+      home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-settings': billingSettings, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
       team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'team-report': teamReport,
       approvals: viewApprovals, activity: viewActivity, settings: viewSettings, connections: viewConnections,
     };
@@ -266,7 +266,7 @@
       ...S.docs.filter((d) => d.status === 'draft').map((d) => ({ title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} draft · ${d.client?.name ?? ''}`, meta: `Quotes & Invoices · not issued yet · ${ago(d.updated)}`, link: `#billing-item--${d.id}`, at: d.updated })),
     ].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')) : [];
     return {
-      company: { name: S.settings.legal_name || '', contact: S.settings.contact || '', address: S.settings.address || '', logo: S.settings.logo ? `data:image/png;base64,${S.settings.logo}` : null },
+      company: { name: S.settings.legal_name || '', owner: S.settings.owner_name || '', phone: S.settings.phone || '', email: S.settings.email || '', contact: S.settings.contact || '', address: S.settings.address || '', logo: S.settings.logo ? `data:image/png;base64,${S.settings.logo}` : null },
       user: { name: S.profiles[S.me]?.name || 'You', role: S.role },
       items, approvals,
       activity: S.role === 'staff' ? [] : S.activity.map((a) => ({ at: a.at, who: nameOf(a.by), action: a.action, target: a.target })),
@@ -448,7 +448,7 @@
     const wrap = h('div', { class: 'card' }, body, h('h2', {}, 'Line items'),
       h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
       h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), tot),
-      h('p', { class: 'hint' }, s.gst_hst ? `GST/HST ${s.gst_hst} is printed from Settings.` : 'No GST/HST number in Settings. Taxable lines need it before issuing.'),
+      h('p', { class: 'hint' }, s.gst_hst ? `GST/HST ${s.gst_hst} is printed from Invoice settings.` : 'No GST/HST number in Quotes & Invoices → Invoice settings. Taxable lines need it before issuing.'),
       extra, h('label', { class: 'row', for: 'taxok' }, taxOk, 'I confirmed the tax status, rates and place of supply'), out, h('div', { class: 'row' }, saveBtn, h('button', { onclick: () => history.back() }, 'Cancel')));
     wrap.addEventListener('input', refresh); wrap.addEventListener('change', refresh);
     add(main, h('h1', {}, d ? 'Edit draft' : 'New quote or invoice'), pre ? notice('info', 'Filled from your request. Check every field; highlighted ones need an answer.') : null, wrap);
@@ -530,9 +530,9 @@
       actions.push(act('Preview PDF', () => savePdf(d)));
       actions.push(act(`Issue ${d.kind}…`, async () => {
         if (!d.tax_confirmed) throw new Error('Confirm the tax treatment in Edit before issuing.');
-        if (d.items.some((it) => it.tax_status === 'taxable') && !S.settings.gst_hst) throw new Error('Add your verified GST/HST number in Settings before charging tax.');
+        if (d.items.some((it) => it.tax_status === 'taxable') && !S.settings.gst_hst) throw new Error('Add your verified GST/HST number in Quotes & Invoices → Invoice settings before charging tax.');
         if (d.kind === 'invoice' && !d.pay) throw new Error('Add payment instructions before issuing an invoice.');
-        if (!S.settings.legal_name || !S.settings.address) throw new Error('Add your company legal name and address in Settings first.');
+        if (!S.settings.legal_name || !S.settings.address) throw new Error('Add your company name and address in Settings → Company profile first: quotes and invoices need them.');
         if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing locks it and gives it a number. It is not sent to anyone.`, 'Issue')) return;
         const number = await nextNumber(d.kind, d.issued.slice(0, 4), d.manual);
         const seller = { legal_name: S.settings.legal_name, address: S.settings.address, contact: S.settings.contact, gst_hst: S.settings.gst_hst ?? '', logo: S.settings.logo ?? null };
@@ -977,28 +977,32 @@
         row('Buffer (Posts)', false, 'Through Claude chat', 'Connect Buffer in your Claude; then ask Claude in chat to queue the approved posts. Until then you post by hand.'),
         row('Video files', false, 'Through Claude chat', 'Attach the video in a Claude chat with the approved cut list; Claude renders the MP4 and keeps your original.'))));
   }
+  // Company profile: only the company name is required. Phone and email are also printed on quotes and invoices.
+  const EMAIL_RE = /[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/;
   function viewSettings(main) {
     const admin = ['owner', 'admin'].includes(S.role);
     const s = S.settings;
+    const split = !s.phone && !s.email && s.contact ? { email: s.contact.match(EMAIL_RE)?.[0] ?? '', phone: s.contact.replace(EMAIL_RE, '').replace(/^[\s·,;]+|[\s·,;]+$/g, '') } : {};
     const F = {};
-    const f = (k, l, area) => { F[k] = area ? h('textarea', { id: k, value: s[k] ?? '', disabled: !admin }) : h('input', { id: k, value: s[k] ?? '', disabled: !admin }); return h('div', {}, h('label', { for: k }, l), F[k]); };
+    const f = (k, l, o = {}) => { F[k] = h('input', { id: `p_${k}`, value: s[k] || split[k] || '', disabled: !admin, type: o.type ?? 'text', autocomplete: o.ac ?? 'off' }); return h('div', { class: o.full ? 'full' : '' }, h('label', { for: `p_${k}` }, l), F[k]); };
     const out = h('div');
-    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save company details');
+    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save company profile');
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.trim()]));
-      v.gst_hst = v.gst_hst.replace(/\s/g, '').toUpperCase();
-      if (v.gst_hst && !/^\d{9}(RT\d{4})?$/.test(v.gst_hst)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
-      await save('settings/company', { ...s, ...v, updated: nowIso() }); await log('settings.update');
-      out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.'));
+      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.replace(/\s+/g, ' ').trim()]));
+      if (!v.legal_name) { out.replaceChildren(notice('error', 'Enter the company name.')); F.legal_name.focus(); return; }
+      if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) { out.replaceChildren(notice('error', 'Email: use an address like office@example.com.')); return; }
+      if (v.phone && !/^[0-9+().\s-]{3,40}$/.test(v.phone)) { out.replaceChildren(notice('error', 'Phone: digits, spaces, + ( ) - only.')); return; }
+      await save('settings/company', { ...s, ...v, contact: [v.phone, v.email].filter(Boolean).join(' · '), updated: nowIso() }); await log('settings.update');
+      out.replaceChildren(notice('ok', 'Saved.'));
     }));
-    const logo = h('input', { type: 'file', id: 'lg', accept: 'image/png' });
-    const logoBtn = h('button', {}, 'Use this logo');
-    logoBtn.addEventListener('click', busy(logoBtn, async () => {
+    const logo = h('input', { type: 'file', id: 'p_logo', accept: 'image/png' });
+    const lo = h('div');
+    logo.addEventListener('change', async () => {
       const fl = logo.files[0]; if (!fl) return;
-      if (fl.size > 150 * 1024) { out.replaceChildren(notice('error', 'Use a PNG of 150 KB or less.')); return; }
+      if (fl.type !== 'image/png' || fl.size > 150 * 1024) { lo.replaceChildren(notice('error', 'Use a PNG of 150 KB or less.')); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
-      await save('settings/company', { ...s, logo: b64, updated: nowIso() }); out.replaceChildren(notice('ok', 'Logo saved for new documents.'));
-    }));
+      await save('settings/company', { ...S.settings, logo: b64, updated: nowIso() }); await log('company.logo');
+    });
     const memberRows = Object.entries(S.members).map(([id, mm]) => {
       const sel = h('select', { 'aria-label': 'Role', disabled: !admin }, ['admin', 'manager', 'staff', 'viewer'].map((r) => h('option', { value: r, selected: mm.role === r }, r)));
       sel.addEventListener('change', async () => { await save(`members/${id}`, { ...mm, role: sel.value }); await log('member.role', id, { role: sel.value }); });
@@ -1011,14 +1015,36 @@
       try { const r = await S.user.search(pick.value); hits.replaceChildren(...(r ?? []).slice(0, 6).map((p) => h('button', { class: 'chip', onclick: async () => { await save(`members/${p.id}`, { name: p.name || '', role: 'staff', added: nowIso() }); await log('member.add', p.id); hits.replaceChildren(); pick.value = ''; } }, p.name || 'Colleague'))); } catch { /* search optional */ }
     });
     add(main, h('h1', {}, 'Settings'),
-      h('div', { class: 'card' }, h('h2', {}, 'Company details (printed on quotes and invoices)'), h('div', { class: 'grid2' }, f('legal_name', 'Legal name *'), f('address', 'Address *'), f('contact', 'Email / phone'), f('gst_hst', 'GST/HST registration (verified)'),
-        f('place_of_supply', 'Usual place of supply'), f('default_terms', 'Default terms', true), f('payment_instructions', 'Default payment instructions', true)), out, h('div', { class: 'row' }, saveBtn)),
-      admin ? h('div', { class: 'card' }, h('h2', {}, 'Logo'), s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Current logo', height: '50' }) : h('p', { class: 'hint' }, 'No logo yet.'), h('div', { class: 'row' }, logo, logoBtn)) : null,
+      h('div', { class: 'card' }, h('h2', {}, 'Company profile'), h('p', { class: 'hint' }, 'Only the company name is required.'),
+        h('div', { class: 'row profile-logo-row' }, h('div', { class: 'profile-logo' }, s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Company logo' }) : h('span', { class: 'hint' }, 'No logo')),
+          admin ? h('div', {}, h('label', { for: 'p_logo' }, 'Logo (PNG, up to 150 KB)'), logo, lo) : null),
+        h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
+          f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' })), out, h('div', { class: 'row' }, saveBtn)),
       h('div', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'hint' }, 'Share this page with colleagues in your Claude organization (Share button, as Contributor), then give them a role here. Staff see only their own tasks in this app. People outside your Claude organization cannot use voice, Claude help or Gmail here.'),
         memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'), admin && S.user?.search ? [h('label', { for: 'pk' }, 'Add a person'), pick, hits] : null),
-      admin ? numberingCard() : null,
       h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Download every quote, invoice, payment, task, draft and setting as JSON.'),
         S.role === 'owner' ? h('div', { class: 'row' }, exportBtn()) : null));
+  }
+  // Quotes & Invoices → Invoice settings: what only quotes and invoices need (tax number, terms, numbering).
+  function billingSettings(main) {
+    const admin = ['owner', 'admin'].includes(S.role);
+    const s = S.settings;
+    const F = {};
+    const f = (k, l, area) => { F[k] = area ? h('textarea', { id: k, value: s[k] ?? '', disabled: !admin }) : h('input', { id: k, value: s[k] ?? '', disabled: !admin }); return h('div', {}, h('label', { for: k }, l), F[k]); };
+    const out = h('div');
+    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save invoice settings');
+    saveBtn.addEventListener('click', busy(saveBtn, async () => {
+      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.trim()]));
+      v.gst_hst = v.gst_hst.replace(/\s/g, '').toUpperCase();
+      if (v.gst_hst && !/^\d{9}(RT\d{4})?$/.test(v.gst_hst)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
+      await save('settings/company', { ...S.settings, ...v, updated: nowIso() }); await log('settings.update');
+      out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.'));
+    }));
+    add(main, h('a', { href: '#billing' }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
+      h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, f('gst_hst', 'GST/HST registration (verified) — needed to charge tax'), f('place_of_supply', 'Usual place of supply'),
+        f('default_terms', 'Default terms', true), f('payment_instructions', 'Default payment instructions', true)), out, h('div', { class: 'row' }, saveBtn)),
+      admin ? numberingCard() : null);
   }
   function exportBtn() {
     const b = h('button', {}, 'Export company data');

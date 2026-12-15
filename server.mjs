@@ -74,6 +74,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   function companyView(c, role) {
     return {
       id: c.id, role, legal_name: c.legal_name, trading_name: c.trading_name, address: c.address, contact: c.contact,
+      owner_name: c.owner_name, phone: c.phone, email: c.email,
       gst_hst: c.gst_hst, pst: c.pst, qst: c.qst, rst: c.rst, place_of_supply: c.place_of_supply,
       default_terms: c.default_terms, payment_instructions: c.payment_instructions, timezone: c.timezone,
       has_logo: !!c.logo_png, logo_position: c.logo_position,
@@ -201,17 +202,35 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
 
     if (sub === '' && req.method === 'GET') return send(200, companyView(company, company.role));
     if (sub === '' && req.method === 'PUT') {
+      // Only the fields sent are changed: the company profile (Settings) and the invoice settings
+      // (Quotes & Invoices) are saved from separate forms.
       need(ADMIN);
-      const f = (k, max) => { const v = String(json[k] ?? '').replace(/\s+/g, ' ').trim(); if (v.length > max) throw new HttpError(400, `${k} is too long.`); return v; };
-      const reg = f('gst_hst', 20).replace(/\s/g, '').toUpperCase();
-      if (reg && !/^\d{9}(?:RT\d{4})?$/.test(reg)) throw new HttpError(400, 'GST/HST: use the verified 9-digit number or full RT account number.');
-      if (!['left', 'centre', 'right'].includes(json.logo_position ?? 'left')) throw new HttpError(400, 'Choose a logo position.');
-      const legal = f('legal_name', 220);
-      if (!legal) throw new HttpError(400, 'Enter the legal name.');
-      db.prepare(`UPDATE companies SET legal_name=?, trading_name=?, address=?, contact=?, gst_hst=?, pst=?, qst=?, rst=?, place_of_supply=?,
-        default_terms=?, payment_instructions=?, timezone=?, logo_position=? WHERE id=?`)
-        .run(legal, f('trading_name', 220), f('address', 220), f('contact', 220), reg || null, f('pst', 36) || null, f('qst', 36) || null, f('rst', 36) || null,
-          f('place_of_supply', 100), f('default_terms', 1200), f('payment_instructions', 520), f('timezone', 60) || 'America/Toronto', json.logo_position ?? 'left', cid);
+      const LIMITS = { legal_name: 220, trading_name: 220, owner_name: 120, phone: 40, email: 160, address: 220, contact: 220, gst_hst: 20, pst: 36, qst: 36, rst: 36,
+        place_of_supply: 100, default_terms: 1200, payment_instructions: 520, timezone: 60, logo_position: 10 };
+      const set = {};
+      for (const [k, max] of Object.entries(LIMITS)) {
+        if (!Object.hasOwn(json, k)) continue;
+        const v = String(json[k] ?? '').replace(/\s+/g, ' ').trim();
+        if (v.length > max) throw new HttpError(400, `${k.replace('_', ' ')} is too long.`);
+        set[k] = v;
+      }
+      if ('legal_name' in set && !set.legal_name) throw new HttpError(400, 'Enter the company name.');
+      if (set.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(set.email)) throw new HttpError(400, 'Email: use an address like office@example.com.');
+      if (set.phone && !/^[0-9+().\s-]{3,40}$/.test(set.phone)) throw new HttpError(400, 'Phone: digits, spaces, + ( ) - only.');
+      if ('gst_hst' in set) {
+        set.gst_hst = set.gst_hst.replace(/\s/g, '').toUpperCase() || null;
+        if (set.gst_hst && !/^\d{9}(?:RT\d{4})?$/.test(set.gst_hst)) throw new HttpError(400, 'GST/HST: use the verified 9-digit number or full RT account number.');
+      }
+      for (const k of ['pst', 'qst', 'rst']) if (k in set) set[k] = set[k] || null;
+      if ('logo_position' in set && !['left', 'centre', 'right'].includes(set.logo_position)) throw new HttpError(400, 'Choose a logo position.');
+      if ('timezone' in set) set.timezone ||= 'America/Toronto';
+      // Quotes and invoices print one contact line: kept in step with the profile's phone and email.
+      if (('phone' in set || 'email' in set) && !('contact' in set)) {
+        set.contact = [set.phone ?? company.phone, set.email ?? company.email].filter(Boolean).join(' · ');
+      }
+      const keys = Object.keys(set);
+      if (!keys.length) throw new HttpError(400, 'Nothing to save.');
+      db.prepare(`UPDATE companies SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), cid);
       audit(db, { company: cid, user: user.id, action: 'company.update' });
       return send(200, { ok: true });
     }

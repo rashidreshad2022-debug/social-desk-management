@@ -296,8 +296,8 @@
     const profile = h('div', { class: 'sd-card' }, h('h3', {}, 'Company profile'),
       h('div', { class: 'sd-row' }, h('span', { class: 'sd-logo-md' }, co.logo ? h('img', { src: co.logo, alt: 'Company logo' }) : 'Logo'),
         h('div', { class: 'sd-col' }, ctx.uploadLogo ? logoPicker(ctx) : null, h('span', { class: 'sd-muted sd-small' }, ctx.logoHint ?? ''))),
-      h('dl', { class: 'sd-facts' }, h('dt', {}, 'Company name'), h('dd', {}, co.name || '—'), h('dt', {}, 'Contact'), h('dd', {}, co.contact || '—'), h('dt', {}, 'Address'), h('dd', {}, co.address || '—')),
-      h('a', { class: 'sd-btn primary sd-block-btn', href: `#${ctx.routes.settings}` }, 'Edit company details'));
+      h('dl', { class: 'sd-facts' }, [['Company name', co.name], ['Owner', co.owner], ['Phone', co.phone], ['Email', co.email], ['Address', co.address]].map(([l, v]) => [h('dt', {}, l), h('dd', {}, v || '—')])),
+      h('a', { class: 'sd-btn primary sd-block-btn', href: `#${ctx.routes.settings}` }, 'Edit company profile'));
     const conns = h('div', { class: 'sd-card' }, h('div', { class: 'sd-card-head' }, h('h3', {}, 'Connections'), h('a', { href: `#${ctx.routes.connections}`, class: 'sd-link' }, 'All connections')),
       (m.connectors || []).map((c) => h('div', { class: 'sd-conn' }, h('span', { class: `sd-conn-i ${c.tone}` }, c.i),
         h('div', { class: 'sd-grow' }, h('div', { class: 'sd-strong' }, c.name), h('div', { class: `sd-small sd-tone-${c.tone}` }, c.status)),

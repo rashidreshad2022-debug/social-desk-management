@@ -120,7 +120,7 @@
   // ---------- shell ----------
   const NAV = [
     ['home', 'Home'],
-    ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard']]],
+    ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard'], ['settings', 'Invoice settings']]],
     ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
     ['posts', 'Posts & Scheduling', [['new', 'New post'], ['plan', '7-day plan'], ['', 'Calendar']]], ['marketplace', 'Marketplace', [['new', 'New listing'], ['', 'Listings']]], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
@@ -180,7 +180,7 @@
     const gm = d.connections.gmail;
     const sites = d.connections.sites;
     const model = {
-      company: { name: d.company.name || company.name, contact: d.company.contact, address: d.company.address, logo: d.company.has_logo ? `/api/companies/${company.id}/logo?v=${homeCache?.at ?? 0}` : null },
+      company: { name: d.company.name || company.name, owner: d.company.owner, phone: d.company.phone, email: d.company.email, contact: d.company.contact, address: d.company.address, logo: d.company.has_logo ? `/api/companies/${company.id}/logo?v=${homeCache?.at ?? 0}` : null },
       user: { name: me.user.name, role: company.role }, items: d.items, approvals: d.approvals, activity: d.activity, feedback: d.feedback,
       connectors: [
         { name: 'Gmail (Email Desk)', i: '@', tone: gm.connected ? 'ok' : 'off', status: gm.connected ? `Connected · ${gm.account}` : 'Not connected', action: gm.connected ? 'Manage' : 'Connect', link: `#${P('connections')}` },
@@ -284,6 +284,7 @@
   // ---------- Quotes & Invoices ----------
   async function viewBilling(ctx) {
     if (ctx.r.sub === 'chat') return billingChat(ctx);
+    if (ctx.r.sub === 'settings') return billingSettings(ctx);
     if (ctx.r.sub === 'doc' && ctx.r.id) return billingDoc(ctx);
     if (ctx.r.sub === 'new') return billingEditor(ctx, null, JSON.parse(sessionStorage.getItem('sd-prefill') ?? 'null'));
     return billingList(ctx);
@@ -421,7 +422,7 @@
       h('h2', {}, 'Line items'),
       h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
       h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), totalsBox),
-      h('p', { class: 'hint' }, regs.length ? `Registrations printed from Settings: ${regs.join(' · ')}` : 'No tax registration saved in Settings. Taxable lines need the matching registration before issuing.'),
+      h('p', { class: 'hint' }, regs.length ? `Registrations printed from Invoice settings: ${regs.join(' · ')}` : 'No tax registration saved in Quotes & Invoices → Invoice settings. Taxable lines need the matching registration before issuing.'),
       h('div', { class: 'grid2' }, fields.terms.wrap, fields.payment_instructions.wrap, fields.notes.wrap),
       h('div', { class: 'row' }, h('label', { for: 'taxok', class: 'row' }, taxOk, 'I confirmed the tax status, rates and place of supply for this transaction')),
       h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Optional signature boxes:'), h('label', { class: 'row', for: 'sigsup' }, sigSup, 'Supplier'), h('label', { class: 'row', for: 'sigcus' }, sigCus, 'Customer')),
@@ -1228,56 +1229,80 @@
   }
 
   // ---------- Settings ----------
-  async function viewSettings({ company, main }) {
-    add(main, h('h1', {}, 'Settings'), h('p', { class: 'sub-title' }, company.name));
-    const isAdmin = ['owner', 'admin'].includes(company.role);
-    if (company.role === 'owner') {
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Download every quote, invoice, customer and payment of this company as JSON.'),
-        h('a', { href: `/api/companies/${company.id}/export`, download: 'social-desk-export.json' }, 'Export company data')));
-    }
-    if (!company.licence_active) return;
-    const c = await api(`/api/companies/${company.id}`);
-    const out = h('div');
+  // Company profile: only the company name is required. Phone and email are also printed on quotes and invoices.
+  function profileCard(company, c, isAdmin) {
+    const split = !c.phone && !c.email && c.contact ? { email: c.contact.match(/[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/)?.[0] ?? '', phone: c.contact.replace(/[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/, '').replace(/^[\s·,;]+|[\s·,;]+$/g, '') } : {};
     const fs = {};
-    const f = (k, l, attrs = {}) => { fs[k] = attrs.textarea ? h('textarea', { id: k, value: c[k] ?? '', disabled: !isAdmin }) : h('input', { id: k, value: c[k] ?? '', disabled: !isAdmin }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, l), fs[k]); };
-    const pos = h('select', { id: 'logo_position', disabled: !isAdmin }, ['left', 'centre', 'right'].map((p) => h('option', { value: p, selected: c.logo_position === p }, p)));
+    const f = (k, l, attrs = {}) => { fs[k] = h('input', { id: `p_${k}`, value: c[k] || split[k] || '', disabled: !isAdmin, type: attrs.type ?? 'text', autocomplete: attrs.ac ?? 'off' }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: `p_${k}` }, l), fs[k]); };
+    const out = h('div');
     const save = h('button', { class: 'primary', disabled: !isAdmin }, 'Save company profile');
     save.addEventListener('click', busy(save, async () => {
       try {
-        const body = Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value]));
-        await api(`/api/companies/${company.id}`, { method: 'PUT', body: { ...body, logo_position: pos.value } });
+        await api(`/api/companies/${company.id}`, { method: 'PUT', body: Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value])) });
         me = await api('/api/me');
+        out.replaceChildren(notice('ok', 'Saved.'));
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    const logo = h('div', { class: 'profile-logo' }, c.has_logo ? h('img', { src: `/api/companies/${company.id}/logo?${Date.now()}`, alt: 'Company logo' }) : h('span', { class: 'hint' }, 'No logo'));
+    let upload = null;
+    if (isAdmin) {
+      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', id: 'p_logo' });
+      const lo = h('div');
+      file.addEventListener('change', async () => {
+        const fl = file.files[0]; if (!fl) return;
+        if (fl.size > 5_000_000) { lo.replaceChildren(notice('error', 'Use a PNG or JPEG of 5 MB or less.')); return; }
+        const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(fl); });
+        try { await api(`/api/companies/${company.id}/logo`, { method: 'POST', body: { logo_b64: b64 } }); render(); } catch (e) { lo.replaceChildren(notice('error', e.message)); }
+      });
+      upload = h('div', {}, h('label', { for: 'p_logo' }, 'Logo (PNG or JPEG, up to 5 MB)'), file, lo);
+    }
+    return h('div', { class: 'card' }, h('h2', {}, 'Company profile'), h('p', { class: 'hint' }, 'Only the company name is required.'),
+      h('div', { class: 'row profile-logo-row' }, logo, upload),
+      h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
+        f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' })),
+      out, h('div', { class: 'row' }, save));
+  }
+
+  // Quotes & Invoices → Invoice settings: what only quotes and invoices need (tax numbers, terms, numbering).
+  async function billingSettings({ company, main }) {
+    const isAdmin = ['owner', 'admin'].includes(company.role);
+    const c = await api(`/api/companies/${company.id}`);
+    const fs = {};
+    const f = (k, l, attrs = {}) => { fs[k] = attrs.textarea ? h('textarea', { id: k, value: c[k] ?? '', disabled: !isAdmin }) : h('input', { id: k, value: c[k] ?? '', disabled: !isAdmin }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, l), fs[k]); };
+    const pos = h('select', { id: 'logo_position', disabled: !isAdmin }, ['left', 'centre', 'right'].map((p) => h('option', { value: p, selected: c.logo_position === p }, p)));
+    const out = h('div');
+    const save = h('button', { class: 'primary', disabled: !isAdmin }, 'Save invoice settings');
+    save.addEventListener('click', busy(save, async () => {
+      try {
+        await api(`/api/companies/${company.id}`, { method: 'PUT', body: { ...Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value])), logo_position: pos.value } });
         out.replaceChildren(notice('ok', 'Saved. New documents use these details; issued PDFs are unchanged.'));
       } catch (e) { out.replaceChildren(notice('error', e.message)); }
     }));
-    add(main, h('div', { class: 'card' }, h('h2', {}, 'Company profile (printed on quotes and invoices)'),
-      h('div', { class: 'grid2' }, f('legal_name', 'Legal name *'), f('trading_name', 'Trading name'), f('address', 'Address'), f('contact', 'Contact email / phone'),
-        f('gst_hst', 'GST/HST registration (verified)'), f('pst', 'PST registration'), f('qst', 'QST registration'), f('rst', 'RST registration'),
-        f('place_of_supply', 'Usual place of supply'), f('timezone', 'Time zone'), f('default_terms', 'Default terms', { textarea: true }), f('payment_instructions', 'Default payment instructions', { textarea: true }),
-        h('div', {}, h('label', { for: 'logo_position' }, 'Logo position'), pos)), out, h('div', { class: 'row' }, save)));
+    add(main, h('a', { href: `#/c/${company.id}/billing` }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
+      h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' }, f('gst_hst', 'GST/HST registration (verified) — needed to charge tax'), f('trading_name', 'Trading name (if different)'), f('pst', 'PST registration'), f('qst', 'QST registration'), f('rst', 'RST registration'),
+        f('place_of_supply', 'Usual place of supply'), f('default_terms', 'Default terms', { textarea: true }), f('payment_instructions', 'Default payment instructions', { textarea: true }),
+        h('div', {}, h('label', { for: 'logo_position' }, 'Logo position on documents'), pos)), out, h('div', { class: 'row' }, save)));
+    if (!isAdmin) return;
+    const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
+    const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices (INV)'), h('option', { value: 'quote' }, 'Quotes (QT)'));
+    const startN = h('input', { id: 'sn', placeholder: 'e.g. 42', inputmode: 'numeric' });
+    const so = h('div');
+    const setb = h('button', {}, 'Set next number');
+    setb.addEventListener('click', busy(setb, async () => { try { await api(`/api/companies/${company.id}/sequences`, { method: 'PUT', body: { kind: kind.value, year: year.value, start: startN.value } }); so.replaceChildren(notice('ok', 'Saved. Numbers already used are skipped automatically.')); } catch (e) { so.replaceChildren(notice('error', e.message)); } }));
+    add(main, h('div', { class: 'card' }, h('h2', {}, 'Continue your numbering'), h('p', { class: 'hint' }, 'Moving from another system? Set the next number so your sequence continues.'),
+      h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'sk' }, 'Document type'), kind), h('div', {}, h('label', { for: 'sy' }, 'Year'), year), h('div', {}, h('label', { for: 'sn' }, 'Next number'), startN)), so, setb));
+  }
 
+  async function viewSettings({ company, main }) {
+    add(main, h('h1', {}, 'Settings'), h('p', { class: 'sub-title' }, company.name));
+    const isAdmin = ['owner', 'admin'].includes(company.role);
+    const exportCard = company.role === 'owner' ? h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Download every quote, invoice, customer and payment of this company as JSON.'),
+      h('a', { href: `/api/companies/${company.id}/export`, download: 'social-desk-export.json' }, 'Export company data')) : null;
+    if (!company.licence_active) { add(main, exportCard); return; }
+    const c = await api(`/api/companies/${company.id}`);
+    add(main, profileCard(company, c, isAdmin));
     if (isAdmin) {
-      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', id: 'logo', 'aria-label': 'Company logo' });
-      const lo = h('div');
-      const up = h('button', {}, 'Upload logo');
-      up.addEventListener('click', busy(up, async () => {
-        const fl = file.files[0];
-        if (!fl) return;
-        const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(fl); });
-        try { await api(`/api/companies/${company.id}/logo`, { method: 'POST', body: { logo_b64: b64 } }); render(); } catch (e) { lo.replaceChildren(notice('error', e.message)); }
-      }));
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Company logo'), c.has_logo ? h('img', { src: `/api/companies/${company.id}/logo?${Date.now()}`, alt: 'Current logo', height: '60' }) : h('p', { class: 'hint' }, 'No logo yet.'),
-        h('div', { class: 'row' }, file, up), lo, h('p', { class: 'hint' }, 'PNG or JPEG, up to 5 MB. Used on newly issued documents only.')));
-
-      const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
-      const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices (INV)'), h('option', { value: 'quote' }, 'Quotes (QT)'));
-      const startN = h('input', { id: 'sn', placeholder: 'e.g. 42', inputmode: 'numeric' });
-      const so = h('div');
-      const setb = h('button', {}, 'Set next number');
-      setb.addEventListener('click', busy(setb, async () => { try { await api(`/api/companies/${company.id}/sequences`, { method: 'PUT', body: { kind: kind.value, year: year.value, start: startN.value } }); so.replaceChildren(notice('ok', 'Saved. Numbers already used are skipped automatically.')); } catch (e) { so.replaceChildren(notice('error', e.message)); } }));
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Continue your numbering'), h('p', { class: 'hint' }, 'Moving from another system? Set the next number so your sequence continues.'),
-        h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'sk' }, 'Document type'), kind), h('div', {}, h('label', { for: 'sy' }, 'Year'), year), h('div', {}, h('label', { for: 'sn' }, 'Next number'), startN)), so, setb));
-
       const members = await api(`/api/companies/${company.id}/members`);
       const invs = await api(`/api/companies/${company.id}/invitations`);
       const email = h('input', { id: 'ie', type: 'email' });
@@ -1298,13 +1323,14 @@
             h('td', {}, x.used_at ? 'accepted' : x.revoked_at ? 'revoked' : Date.parse(x.expires_at) < Date.now() ? 'expired' : 'open'),
             h('td', {}, !x.used_at && !x.revoked_at ? h('button', { class: 'danger', onclick: async () => { await api(`/api/companies/${company.id}/invitations/${x.id}/revoke`, { method: 'POST', body: {} }); render(); } }, 'Revoke') : null))))) : null));
     }
+    add(main, exportCard);
     if (company.role === 'owner') {
       const nm = h('input', { id: 'nc' });
-      const add = h('button', {}, 'Add company');
+      const addCo = h('button', {}, 'Add company');
       const ao = h('div');
-      add.addEventListener('click', busy(add, async () => { try { const r = await api('/api/companies', { method: 'POST', body: { legal_name: nm.value } }); me = await api('/api/me'); go(r.id, 'settings'); } catch (e) { ao.replaceChildren(notice('error', e.message)); } }));
+      addCo.addEventListener('click', busy(addCo, async () => { try { const r = await api('/api/companies', { method: 'POST', body: { legal_name: nm.value } }); me = await api('/api/me'); go(r.id, 'settings'); } catch (e) { ao.replaceChildren(notice('error', e.message)); } }));
       add(main, h('div', { class: 'card' }, h('h2', {}, 'Another business'), h('p', { class: 'hint' }, 'Each company keeps separate customers, numbering, documents and people.'),
-        h('label', { for: 'nc' }, 'Legal name'), nm, ao, h('div', { class: 'row' }, add)));
+        h('label', { for: 'nc' }, 'Company name'), nm, ao, h('div', { class: 'row' }, addCo)));
     }
   }
 
