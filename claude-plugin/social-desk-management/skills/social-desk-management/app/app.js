@@ -504,8 +504,8 @@
         : h('p', { class: 'hint' }, `When the customer answers by WhatsApp, email or phone, record it here. It shows in your reports.`),
       h('div', { class: 'row' }, d.kind === 'quote' ? [btn('Customer accepted', 'accepted', 'primary'), btn('Customer declined', 'declined')] : btn('Customer confirmed receipt', 'confirmed', 'primary')));
     return INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: t.total, until: d.until, company: S.settings.legal_name || 'us', link: null,
-      linkNote: h('p', { class: 'hint' }, 'In this edition the customer gets the PDF or the message. A link they can open and accept online is part of the web edition, which has its own server.'),
-      pdf: () => savePdf(d), answers,
+      linkNote: h('p', { class: 'hint' }, 'Here the customer gets a message (and the PDF where your device can share files). An online link they can open and accept is part of the web edition, which has its own server.'),
+      pdfFile: async () => new File([await makePdf(d)], `${d.number}.pdf`, { type: 'application/pdf' }), answers,
       onSent: () => { if (d.status === 'issued') ref.update({ status: 'sent', updated: nowIso() }).then(() => log(`${d.kind}.sent`, d.id)).catch(() => {}); } });
   }
   function billingDoc(main, id) {
@@ -533,6 +533,7 @@
         toast('ok', `Issued as ${number}. Send it below.`);
       }, 'primary'));
     }
+    if (d.number) actions.push(act('Download PDF', () => savePdf(d)));
     if (manager() && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) actions.push(act('Make invoice from quote', async () => {
       const nref = S.db.collection('documents').doc();
       await nref.set({ ...d, id: undefined, response: null, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });

@@ -359,7 +359,7 @@
         d.kind === 'quote' && ['issued', 'sent'].includes(d.status) ? h('div', { class: 'row' }, h('button', { onclick: async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); } }, 'Customer accepted by phone or message')) : null);
       holder.replaceChildren(INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: d.total_cents, until: d.until_on, company: company.name, link,
         linkNote: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A customer link exists. For safety it can only be shown when it is made: make a new link to copy it again (the old one stops working).' : `Make a link the customer can open to see the ${d.kind}${d.kind === 'quote' ? ' and accept it' : ''}.`), make),
-        pdf: d.has_pdf ? async () => window.open(`${base}/pdf`, '_blank') : null, answers,
+        pdfFile: !link && d.has_pdf ? async () => new File([await (await api(`${base}/pdf`, { raw: true })).blob()], `${d.number}.pdf`, { type: 'application/pdf' }) : null, answers,
         onSent: () => { if (d.status === 'issued') api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }).catch(() => {}); } }));
     };
     draw(info.link);

@@ -147,27 +147,45 @@
     return root;
   }
 
-  // ---------- send to customer ----------
-  // opts: { kind, number, client:{name,contact}, totalCents, until, company, link, pdf: async () => void, onSent(), answers: element }
+  // ---------- send to customer: two buttons, Copy and Share ----------
+  // opts: { kind, number, client:{name,contact}, totalCents, until, company, link, linkNote, pdfFile: async () => File|null, onSent(), answers }
+  // Share opens the device's own share sheet (WhatsApp, Messenger, email, any app). Where a browser has none,
+  // a short list of apps opens instead. The person presses send in that app; Social Desk never sends by itself.
   function sendPanel(opts) {
     const what = opts.kind === 'quote' ? 'quote' : 'invoice';
     const email = (opts.client?.contact ?? '').match(/[^\s@,;·]+@[^\s@,;·]+\.[^\s@,;·]+/)?.[0] ?? '';
     const phone = (opts.client?.contact ?? '').replace(email, '').replace(/[^\d+]/g, '');
+    const title = `${what[0].toUpperCase() + what.slice(1)} ${opts.number} from ${opts.company}`;
     const ask = opts.kind === 'quote' ? (opts.link ? 'You can view and accept it here:' : 'Please reply "I accept" to approve it.') : (opts.link ? 'You can view it here:' : '');
-    const msg = h('textarea', { id: 'send_msg', value: [`Hello ${opts.client?.name ?? ''},`, '', `Here is ${what} ${opts.number} from ${opts.company}: ${money(opts.totalCents)} CAD, ${opts.kind === 'quote' ? 'valid until' : 'due'} ${opts.until}.`, ask, opts.link ?? '', '', 'Thank you!'].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n') });
+    const text = [`Hello ${opts.client?.name ?? ''},`, '', `Here is ${what} ${opts.number} from ${opts.company}: ${money(opts.totalCents)} CAD, ${opts.kind === 'quote' ? 'valid until' : 'due'} ${opts.until}.`, ask, opts.link ?? '', '', 'Thank you!']
+      .filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
     const note = h('span', { class: 'inv-hint', role: 'status' });
     const sent = () => { try { opts.onSent?.(); } catch { /* recording is best effort */ } };
-    const copy = async (text, label) => { try { await navigator.clipboard.writeText(text); note.textContent = `${label} copied.`; sent(); } catch { note.textContent = 'Copy was blocked: select the text and copy it.'; } };
-    const wa = h('a', { class: 'button-link inv-wa', target: '_blank', rel: 'noopener', href: `https://wa.me/${phone.replace(/^\+/, '')}?text=${encodeURIComponent(msg.value)}`, onclick: sent }, 'WhatsApp');
-    const mail = h('a', { class: 'button-link', target: '_blank', rel: 'noopener', href: `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(`${what[0].toUpperCase() + what.slice(1)} ${opts.number} from ${opts.company}`)}&body=${encodeURIComponent(msg.value)}`, onclick: sent }, 'Email');
-    msg.addEventListener('input', () => { wa.href = wa.href.replace(/text=.*$/, `text=${encodeURIComponent(msg.value)}`); mail.href = mail.href.replace(/body=.*$/, `body=${encodeURIComponent(msg.value)}`); });
-    const pdfBtn = opts.pdf ? h('button', { type: 'button', onclick: async () => { try { await opts.pdf(); sent(); } catch (e) { note.textContent = e.message; } } }, 'Download PDF') : null;
-    return h('div', { class: 'card inv-send' }, h('h2', {}, `Send to customer`),
-      opts.link ? h('div', {}, h('label', { for: 'send_link' }, `Customer link — they open it, see the ${what}${opts.kind === 'quote' ? ' and accept it' : ' and confirm it'}`),
-        h('div', { class: 'row' }, h('input', { id: 'send_link', value: opts.link, readonly: true, onfocus: (e) => e.target.select() }), h('button', { type: 'button', class: 'primary', onclick: () => copy(opts.link, 'Link') }, 'Copy link'))) : opts.linkNote ?? null,
-      h('label', { for: 'send_msg' }, 'Message (you can change it)'), msg,
-      h('div', { class: 'row' }, wa, mail, h('button', { type: 'button', onclick: () => copy(msg.value, 'Message') }, 'Copy message'), pdfBtn, note),
-      h('p', { class: 'inv-hint' }, 'WhatsApp and Email open on your device with the message ready; you press send there. Social Desk never sends by itself.'),
+    const enc = encodeURIComponent;
+    const apps = h('div', { class: 'inv-apps', hidden: true },
+      [['WhatsApp', `https://wa.me/${phone.replace(/^\+/, '')}?text=${enc(text)}`], ['Messenger', `fb-messenger://share/?link=${enc(opts.link ?? '')}`, !opts.link],
+        ['Telegram', `https://t.me/share/url?url=${enc(opts.link ?? '')}&text=${enc(text)}`], ['Email', `mailto:${enc(email)}?subject=${enc(title)}&body=${enc(text)}`],
+        ['Text message', `sms:${phone}?&body=${enc(text)}`]]
+        .filter(([, , hide]) => !hide).map(([label, href]) => h('a', { class: 'button-link', href, target: '_blank', rel: 'noopener', onclick: sent }, label)));
+    const copyBtn = h('button', { type: 'button', class: 'primary' }, opts.link ? 'Copy link' : 'Copy message');
+    copyBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(opts.link ?? text); note.textContent = opts.link ? 'Link copied — paste it in any chat or email.' : 'Message copied.'; sent(); }
+      catch { note.textContent = 'Copy was blocked here: use Share instead.'; }
+    });
+    const shareBtn = h('button', { type: 'button', class: 'inv-share' }, 'Share…');
+    shareBtn.addEventListener('click', async () => {
+      const data = { title, text: opts.link ? text.replace(opts.link, '').trim() : text, ...(opts.link ? { url: opts.link } : {}) };
+      try {
+        const file = opts.pdfFile ? await opts.pdfFile().catch(() => null) : null;
+        if (file && navigator.canShare?.({ files: [file] })) data.files = [file];
+        if (navigator.share && (!navigator.canShare || navigator.canShare(data))) { await navigator.share(data); sent(); return; }
+      } catch (e) { if (e?.name === 'AbortError') return; }
+      apps.hidden = !apps.hidden; // no share sheet here: pick the app
+    });
+    return h('div', { class: 'card inv-send' }, h('h2', {}, 'Send to customer'),
+      opts.link ? h('input', { id: 'send_link', value: opts.link, readonly: true, 'aria-label': 'Customer link', onfocus: (e) => e.target.select() }) : opts.linkNote ?? null,
+      h('div', { class: 'row' }, copyBtn, shareBtn, note), apps,
+      h('p', { class: 'inv-hint' }, `Share opens WhatsApp, Messenger, email or any app on your device with the ${what} ready; you press send there.`),
       opts.answers ?? null);
   }
 
