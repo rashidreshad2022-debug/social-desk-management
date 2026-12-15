@@ -480,9 +480,11 @@
   async function teamAssign({ company, main }) {
     if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can assign tasks.')); return; }
     const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
-    const f = window.SocialDeskAssign.form({ people: members, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
+    const all = await api(`/api/companies/${company.id}/members`);
+    const meRow = all.find((m) => m.id === me.user.id) ?? { id: me.user.id, name: me.user.name, role: company.role };
+    const f = window.SocialDeskAssign.form({ people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
       onSave: async (v) => {
-        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
+        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { sender_id: v.sender, assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
         go(company.id, 'team', 'task', r.id);
       } });
     add(main, h('h1', {}, 'Quick Assign'),
@@ -523,9 +525,26 @@
     const can = (a) => ({ start: mine && ['assigned', 'returned'].includes(t.status), submit: mine && ['assigned', 'in_progress', 'returned'].includes(t.status),
       approve: manage && t.status === 'awaiting_approval', return: manage && ['awaiting_approval', 'completed'].includes(t.status),
       cancel: manage && ['assigned', 'in_progress', 'awaiting_approval', 'returned'].includes(t.status), reopen: manage && t.status === 'cancelled' })[a];
+    // The receiver's answer: one choice and a message, the same as on the task link page.
+    const answerCard = (() => {
+      if (!mine || !['assigned', 'in_progress', 'returned'].includes(t.status)) return null;
+      const choice = h('div', { class: 'choices-app' }, window.SocialDeskAssign.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
+      const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
+      const o = h('div');
+      const send = h('button', { class: 'primary' }, 'Send my answer');
+      send.addEventListener('click', busy(send, async () => {
+        const v = choice.querySelector('input:checked')?.value;
+        try {
+          if (v === 'comment') await api(`${base}/replies`, { method: 'POST', body: { text: text.value } });
+          else await api(`${base}/action`, { method: 'POST', body: { action: v === 'done' ? 'submit' : v, text: text.value, version: t.version } });
+          render();
+        } catch (e) { o.replaceChildren(notice('error', e.message)); }
+      }));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text, 'Speak'), o, h('div', { class: 'row' }, send),
+        h('p', { class: 'hint' }, 'Partly done and could-not-do-it need a short reason. A voice recording can be attached below.'));
+    })();
     const actions = [
       can('start') && act('Start', 'start'),
-      can('submit') && act('Send for approval', 'submit', { ask: 'What did you do? (optional)', cls: 'primary' }),
       can('approve') && act('Approve', 'approve', { cls: 'primary' }),
       can('return') && act('Return with changes…', 'return', { ask: 'What needs to change?', required: true }),
       can('cancel') && act('Cancel task', 'cancel', { ask: 'Reason (optional)', cls: 'danger' }),
@@ -543,8 +562,9 @@
     }));
     add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/team` }, '← All tasks')),
       h('h1', {}, t.title, ' ', ...taskBadges(t)),
-      h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      h('p', { class: 'sub-title' }, `From ${t.sender?.name ?? t.created_by} to ${t.assignee.name}${t.due_on ? ` · deadline ${t.due_on}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
       manage && !['completed', 'cancelled'].includes(t.status) ? await taskLinkCard(company, t, base) : null,
+      answerCard,
       t.notes ? h('div', { class: 'card' }, t.notes) : null,
       out, h('div', { class: 'row' }, actions),
       company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message — type or speak'), msg, voice(msg, 'Speak'), h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),

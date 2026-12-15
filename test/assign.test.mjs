@@ -70,3 +70,18 @@ test('task with a deadline time; the person answers through the link with a voic
   assert.equal((await post(path, { outcome: 'comment', text: 'hi' })).status, 400);
   assert.equal((await fetch(ctx.base + '/t/' + 'y'.repeat(30))).status, 404);
 });
+
+test('a task can be from someone else in the team; the receiver answers in the app too', async () => {
+  const bossId = (await boss.me()).user.id;
+  const id = (await boss.req('POST', P('/tasks'), { sender_id: samId, assignee_id: bossId, title: 'Check the draft (fictional)', due_on: '2026-12-20' })).data.id;
+  let t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal(t.sender.name, 'Sam');
+  assert.equal((await boss.req('POST', P('/tasks'), { sender_id: '00000000-0000-4000-8000-000000000000', assignee_id: bossId, title: 'x' })).status, 400);
+  const link = (await boss.req('POST', P(`/tasks/${id}/link`), {})).data.link;
+  assert.match(await (await fetch(link.replace(/^http:\/\/[^/]+/, ctx.base))).text(), /<h2>From<\/h2><p>Sam<\/p>/);
+  assert.equal((await boss.req('POST', P(`/tasks/${id}/action`), { action: 'partial', text: '', version: t.version })).status, 400, 'a reason is needed');
+  assert.equal((await boss.req('POST', P(`/tasks/${id}/action`), { action: 'partial', text: 'Two of three pages done', version: t.version })).status, 200);
+  t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal(t.status, 'in_progress');
+  assert.equal(t.history.at(-1).kind, 'partial');
+});

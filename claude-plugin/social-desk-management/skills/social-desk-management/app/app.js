@@ -201,6 +201,7 @@
     if (hash === lastHash && focused && ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) && document.getElementById('main')?.contains(focused)) { pendingRender = true; return; }
     pendingRender = false;
     lastHash = hash;
+    document.body.classList.remove('rcv-mode');
     const [view, id] = hash.includes('--') ? hash.split('--') : [hash, ''];
     const links = [];
     for (const [key, label, subs] of NAV) {
@@ -610,14 +611,16 @@
   function teamAssign(main) {
     if (!manager()) { add(main, notice('info', 'Only managers assign tasks.')); return; }
     const ps = people();
-    const f = AS.form({ people: ps, brief: takeBrief(), voice,
+    const meP = ps.find((x) => x.id === S.me) ?? { id: S.me, name: S.profiles[S.me]?.name || 'Me', role: S.role };
+    const f = AS.form({ people: ps, me: meP, brief: takeBrief(), voice,
       onAddPerson: ['owner', 'admin'].includes(S.role) ? (name) => addPersonByName(name) : null,
       onSave: async (v) => {
         const p = ps.find((x) => x.id === v.assignee);
+        const from = ps.find((x) => x.id === v.sender) ?? meP;
         const ref = S.db.collection('tasks').doc();
         const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
-        await ref.set({ title: v.title, notes: v.notes, project: v.project || null, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
-          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `to ${p.name}${v.due ? `, due ${when}` : ''}` }] });
+        await ref.set({ title: v.title, notes: v.notes, project: v.project || null, from: from.id, from_name: from.name, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
+          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }] });
         await log('task.create', ref.id);
         go(`team-item--${ref.id}`);
       } });
@@ -693,19 +696,54 @@
       await ref.update({ status: to, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind, text }] });
       await log(`task.${kind}`, t.id);
     })); return b; };
+    // The receiver's answer: one choice and a message (typed or spoken), like the web edition's task link page.
+    const answerCard = mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? (() => {
+      const choice = h('div', { class: 'choices-app' }, AS.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
+      const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
+      const o = h('div');
+      const sendA = h('button', { class: 'primary' }, 'Send my answer');
+      sendA.addEventListener('click', busy(sendA, async () => {
+        const v = choice.querySelector('input:checked')?.value;
+        const msgText = text.value.trim();
+        if (['partial', 'failed'].includes(v) && !msgText) { o.replaceChildren(notice('error', 'Please write or say what was done and what is left, or why.')); text.focus(); return; }
+        if (v === 'comment' && !msgText) { o.replaceChildren(notice('error', 'Write or say your comment.')); return; }
+        const kind = { done: 'submit', partial: 'partial', failed: 'failed', comment: 'message' }[v];
+        const status = v === 'done' ? 'awaiting_approval' : v === 'comment' ? t.status : 'in_progress';
+        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind, text: msgText }] });
+        await log(`task.${kind}`, t.id);
+        toast('ok', 'Your answer was sent.');
+      }));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text), o, h('div', { class: 'row' }, sendA),
+        h('p', { class: 'hint' }, 'You can also attach a voice recording below.'));
+    })() : null;
     const msg = h('textarea', { id: 'tm', placeholder: 'Update or question' });
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
+    const fromName = t.from_name || nameOf(t.from ?? t.by);
+    const filesCard = files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null;
+    const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
+    if (!manager()) {
+      // The receiver sees the task alone: who it is from, what to do, by when, and how to answer.
+      document.body.classList.add('rcv-mode');
+      add(main, h('div', { class: 'rcv-wrap' }, h('p', { class: 'muted' }, `Task from ${fromName} · ${S.settings.legal_name ?? ''}`),
+        h('h1', {}, t.title, ' ', h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
+        h('div', { class: 'rcv-facts' }, h('div', {}, h('h3', {}, 'From'), fromName), h('div', {}, h('h3', {}, 'To'), t.assignee_name || nameOf(t.assignee)),
+          h('div', {}, h('h3', {}, 'Deadline'), t.due ? `${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : 'No deadline')),
+        t.project ? h('p', {}, h('strong', {}, 'Project: '), t.project) : null,
+        t.notes ? h('div', { class: 'card' }, h('h2', {}, 'Instructions'), h('div', { class: 'article-body' }, t.notes)) : null,
+        out, answerCard,
+        mine && S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Attach a voice note or file'), h('label', { for: 'tf' }, `Photo, PDF or voice recording (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+        filesCard, historyCard,
+        h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
+      return;
+    }
     add(main, h('a', { href: '#team' }, '← Tasks'), h('h1', {}, `${t.title} `, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
-      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)} · from ${nameOf(t.by)}${t.due ? ` · deadline ${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`),
+      h('p', { class: 'sub-title' }, `From ${fromName} to ${t.assignee_name || nameOf(t.assignee)}${t.due ? ` · deadline ${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`),
       manager() && !['completed', 'cancelled'].includes(t.status) ? AS.linkCard({ title: `Send to ${t.assignee_name || nameOf(t.assignee)}`, link: S.settings.app_url ? `${S.settings.app_url.replace(/#.*$/, '')}#team-item--${t.id}` : null,
         hint: 'They open it, see the task, and answer: done, partly done or could not do it, with a comment or a voice note. It works for people you shared this app with (Share → Contributor) and gave a role in Settings → People.',
-        noLink: h('p', { class: 'hint' }, 'To make task links, paste this app\'s own link once in Settings → "Link to this app" (from the Share menu: Copy link).') }) : null, t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
+        noLink: h('p', { class: 'hint' }, 'To make task links, paste this app\'s own link once in Settings → "Link to this app" (from the Share menu: Copy link).') }) : null,
+      answerCard, t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
       h('div', { class: 'row' },
-        mine && ['assigned', 'returned'].includes(t.status) ? move('Start', 'in_progress', 'start') : null,
-        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Done — send for approval', 'awaiting_approval', 'submit', { label: 'What did you do?' }, 'primary') : null,
-        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Partly done', 'in_progress', 'partial', { label: 'What is done, and what is left? (type or speak)', required: true }) : null,
-        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Could not do it', 'in_progress', 'failed', { label: 'Why, and what would help? (type or speak)', required: true }, 'danger') : null,
         manager() && t.status === 'awaiting_approval' ? move('Approve', 'completed', 'approve', null, 'primary') : null,
         manager() && ['awaiting_approval', 'completed'].includes(t.status) ? move('Return with changes', 'returned', 'return', { label: 'What needs to change?', required: true }) : null,
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),

@@ -126,9 +126,12 @@
   // opts: { people:[{id,name,role}], brief, voice(field), onSave({assignee, title, project, due, time, notes}) -> Promise }
   function form(opts) {
     const people = opts.people ?? [];
+    if (opts.me && !people.some((p) => p.id === opts.me.id)) people.unshift(opts.me);
     const ta = h('textarea', { id: 'qa', value: opts.brief ?? '', placeholder: 'e.g. Sara: translate the computer manual, project Atlas, by December 18 at 4 pm\nیا: فرشید، ترجمهٔ راهنمای کامپیوتر، پروژه اطلس، تا ۱۸ دسامبر ساعت ۴ بعد از ظهر' });
     const F = {
-      // Person: type a name or pick one from the list (both work); it must be someone in your team.
+      // From (sender): you by default; type or pick another team member if you assign on their behalf.
+      sender: h('input', { id: 'qs', list: 'qp_list', autocomplete: 'off', value: opts.me?.name ?? '' }),
+      // To (receiver): type a name or pick one from the list (both work); it must be someone in your team.
       person: h('input', { id: 'qp', list: 'qp_list', autocomplete: 'off', placeholder: 'Type a name or choose' }),
       title: h('input', { id: 'qt' }),
       due: h('input', { id: 'qd', type: 'date' }),
@@ -165,8 +168,10 @@
     function check() {
       const miss = [];
       const flag = (k, bad, what) => { F[k].closest('.inv-field').classList.toggle('missing', bad); if (bad) miss.push(what); };
+      const from = whoIs(F.sender.value);
+      flag('sender', !from, F.sender.value.trim() ? 'from (not in your team)' : 'from');
       const who = whoIs(F.person.value);
-      flag('person', !who, F.person.value.trim() ? 'person (not in your team)' : 'person');
+      flag('person', !who, F.person.value.trim() ? 'receiver (not in your team)' : 'receiver');
       const req = F.person.closest('.inv-field').querySelector('.inv-req');
       const typed = F.person.value.trim();
       const state = typed && !who ? `new:${typed}` : 'req';
@@ -191,7 +196,7 @@
       set('project', p.project ?? '');
       set('notes', ta.value.trim());
       const who = people.find((x) => x.id === p.assignee)?.name;
-      heard.textContent = ta.value.trim() ? `Understood: ${[who && `person ${who}`, p.title && `task "${p.title}"`, p.project && `project ${p.project}`, p.due && `deadline ${p.due}${p.time ? ` ${p.time}` : ''}`].filter(Boolean).join(' · ') || 'nothing yet — keep going or fill the form'}` : '';
+      heard.textContent = ta.value.trim() ? `Understood: ${[who && `to ${who}`, p.title && `task "${p.title}"`, p.project && `project ${p.project}`, p.due && `deadline ${p.due}${p.time ? ` ${p.time}` : ''}`].filter(Boolean).join(' · ') || 'nothing yet — keep going or fill the form'}` : '';
       check();
     }
     let timer;
@@ -200,13 +205,13 @@
     save.addEventListener('click', async () => {
       if (check().length) { banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       save.disabled = true;
-      try { await opts.onSave({ assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
+      try { await opts.onSave({ sender: whoIs(F.sender.value).id, assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
       catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, `Not assigned yet: ${e.message}`)); }
       finally { save.disabled = false; }
     });
     const root = h('div', {},
       h('div', { class: 'card command' }, h('label', { for: 'qa' }, 'Say or type who should do what, and by when — the form fills itself'), ta, opts.voice ? opts.voice(ta) : null, heard),
-      h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('person', 'Person', true), list, box('due', 'Deadline day', true), box('time', 'Time'), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
+      h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('sender', 'From (sender)', true), box('person', 'To (receiver)', true), list, h('div', {}), box('due', 'Deadline day', true), box('time', 'Time'), h('div', {}), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
         banner, out, h('div', { class: 'row' }, save)));
     root.addEventListener('change', check);
     root.addEventListener('input', check);
@@ -229,5 +234,7 @@
 
   const OUTCOME = { assigned: 'Assigned', start: 'Started', submit: 'Done — sent for approval', partial: 'Partly done', failed: 'Could not do it', reply: 'Comment', message: 'Comment',
     file: 'File', voice: 'Voice message', approve: 'Approved', return: 'Returned with changes', cancel: 'Cancelled', reopen: 'Reopened', edited: 'Changed' };
-  window.SocialDeskAssign = { parse, sound, form, linkCard, OUTCOME };
+  // What the receiver can answer.
+  const ANSWERS = [['done', 'Done — solved'], ['partial', 'Partly done — some is left'], ['failed', 'Could not do it'], ['comment', 'Just a comment']];
+  window.SocialDeskAssign = { parse, sound, form, linkCard, OUTCOME, ANSWERS };
 })();
