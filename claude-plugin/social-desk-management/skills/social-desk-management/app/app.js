@@ -500,13 +500,13 @@
     };
     const btn = (label, kind, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, () => answer(kind))); return b; };
     const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
-      r ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Declined', confirmed: 'Confirmed received' }[r.answer] ?? r.answer} — ${r.via}, ${new Date(r.at).toLocaleString('en-CA')} (${nameOf(r.by)}).`)
-        : h('p', { class: 'hint' }, `When the customer answers by WhatsApp, email or phone, record it here. It shows in your reports.`),
-      h('div', { class: 'row' }, d.kind === 'quote' ? [btn('Customer accepted', 'accepted', 'primary'), btn('Customer declined', 'declined')] : btn('Customer confirmed receipt', 'confirmed', 'primary')));
-    return INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: t.total, until: d.until, company: S.settings.legal_name || 'us', link: null,
-      linkNote: h('p', { class: 'hint' }, 'Here the customer gets a message (and the PDF where your device can share files). An online link they can open and accept is part of the web edition, which has its own server.'),
-      pdfFile: async () => new File([await makePdf(d)], `${d.number}.pdf`, { type: 'application/pdf' }), answers,
-      onSent: () => { if (d.status === 'issued') ref.update({ status: 'sent', updated: nowIso() }).then(() => log(`${d.kind}.sent`, d.id)).catch(() => {}); } });
+      r ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Rejected', confirmed: 'Confirmed', rejected: 'Rejected' }[r.answer] ?? r.answer} — ${r.via}, ${new Date(r.at).toLocaleString('en-CA')} (${nameOf(r.by)}).`)
+        : h('p', { class: 'hint' }, 'When the customer answers, record it here. It shows in your reports.'),
+      h('div', { class: 'row' }, d.kind === 'quote' ? [btn('Customer accepted', 'accepted', 'primary'), btn('Customer rejected', 'declined')] : [btn('Customer confirmed', 'confirmed', 'primary'), btn('Customer rejected', 'rejected')]));
+    return INV.sendPanel({ kind: d.kind, link: null,
+      linkNote: h('p', { class: 'hint' }, 'This edition runs inside your own Claude account, which customers cannot open, so it cannot make a customer link. Send the PDF yourself, then record the answer below. A link the customer opens to see, sign and accept or reject is in the web edition, on its own server.'),
+      extra: h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => savePdf(d).then(() => { if (d.status === 'issued') ref.update({ status: 'sent', updated: nowIso() }).then(() => log(`${d.kind}.sent`, d.id)).catch(() => {}); }).catch((e) => toast('error', e.message)) }, 'Download PDF to send')),
+      answers });
   }
   function billingDoc(main, id) {
     const d = S.docs.find((x) => x.id === id);
@@ -533,7 +533,7 @@
         toast('ok', `Issued as ${number}. Send it below.`);
       }, 'primary'));
     }
-    if (d.number) actions.push(act('Download PDF', () => savePdf(d)));
+    if (d.number && (d.status === 'void' || !manager())) actions.push(act('Download PDF', () => savePdf(d)));
     if (manager() && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) actions.push(act('Make invoice from quote', async () => {
       const nref = S.db.collection('documents').doc();
       await nref.set({ ...d, id: undefined, response: null, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });

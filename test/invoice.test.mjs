@@ -55,7 +55,7 @@ test('customer link: issue, share, the customer opens it and accepts the quote',
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Quote QT-2026-0001/);
-  assert.match(html, /Accept quote/);
+  assert.match(html, /Accept and sign/);
   assert.match(html, /HST 13%/);
   assert.equal((await fetch(ctx.base + path + '/pdf')).headers.get('content-type'), 'application/pdf');
   let info = (await boss.req('GET', P(`/documents/${id}/share`))).data;
@@ -87,6 +87,9 @@ test('invoices are confirmed, not accepted; a voided document stops its link', a
   const ok = await fetch(ctx.base + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'answer=confirmed&name=Pat' });
   assert.equal(ok.status, 303);
   assert.equal((await boss.req('GET', P(`/documents/${id}/share`))).data.answer.answer, 'confirmed');
+  const rej = await fetch(ctx.base + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'answer=rejected&name=Pat&note=Wrong+amount' });
+  assert.equal(rej.status, 303);
+  assert.equal((await boss.req('GET', P(`/documents/${id}/share`))).data.answer.answer, 'rejected');
   assert.equal((await boss.req('POST', P(`/documents/${id}/status`), { status: 'void', reason: 'Test (fictional)' })).status, 200);
   assert.equal((await fetch(ctx.base + path)).status, 404);
   assert.equal((await fetch(ctx.base + '/d/' + 'x'.repeat(30))).status, 404);

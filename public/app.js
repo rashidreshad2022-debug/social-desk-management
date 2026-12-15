@@ -354,13 +354,12 @@
       make.addEventListener('click', busy(make, async () => { const r = await api(`${base}/share`, { method: 'POST', body: { renew: info.live && !link } }); draw(r.link); }));
       const a = info.answer;
       const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
-        a ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Declined', confirmed: 'Confirmed received' }[a.answer]} by ${a.name} on ${new Date(a.at).toLocaleString('en-CA')}${a.note ? ` — “${a.note}”` : ''}`)
-          : h('p', { class: 'hint' }, info.viewed_at ? `The customer opened the link on ${new Date(info.viewed_at).toLocaleString('en-CA')}. No answer yet.` : 'No answer yet. When the customer accepts or confirms through the link, it shows here and in your reports.'),
+        a ? h('p', {}, `${{ accepted: 'Accepted and signed', declined: 'Rejected', confirmed: 'Confirmed and signed', rejected: 'Rejected' }[a.answer]} by ${a.name} on ${new Date(a.at).toLocaleString('en-CA')}${a.note ? ` — “${a.note}”` : ''}`)
+          : h('p', { class: 'hint' }, info.viewed_at ? `The customer opened the link on ${new Date(info.viewed_at).toLocaleString('en-CA')}. No answer yet.` : 'No answer yet. When the customer signs and accepts, confirms or rejects through the link, it shows here and in your reports.'),
         d.kind === 'quote' && ['issued', 'sent'].includes(d.status) ? h('div', { class: 'row' }, h('button', { onclick: async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); } }, 'Customer accepted by phone or message')) : null);
-      holder.replaceChildren(INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: d.total_cents, until: d.until_on, company: company.name, link,
-        linkNote: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A customer link exists. For safety it can only be shown when it is made: make a new link to copy it again (the old one stops working).' : `Make a link the customer can open to see the ${d.kind}${d.kind === 'quote' ? ' and accept it' : ''}.`), make),
-        pdfFile: !link && d.has_pdf ? async () => new File([await (await api(`${base}/pdf`, { raw: true })).blob()], `${d.number}.pdf`, { type: 'application/pdf' }) : null, answers,
-        onSent: () => { if (d.status === 'issued') api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }).catch(() => {}); } }));
+      holder.replaceChildren(INV.sendPanel({ kind: d.kind, link,
+        linkNote: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A link was made earlier. For safety it is shown only when it is made: make a new link to copy it (the old one stops working).' : `Make a link for the customer to open the ${d.kind}, see the PDF, sign and answer.`), make),
+        answers, onSent: () => { if (d.status === 'issued') api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }).catch(() => {}); } }));
     };
     draw(info.link);
     return holder;

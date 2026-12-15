@@ -147,46 +147,24 @@
     return root;
   }
 
-  // ---------- send to customer: two buttons, Copy and Share ----------
-  // opts: { kind, number, client:{name,contact}, totalCents, until, company, link, linkNote, pdfFile: async () => File|null, onSent(), answers }
-  // Share opens the device's own share sheet (WhatsApp, Messenger, email, any app). Where a browser has none,
-  // a short list of apps opens instead. The person presses send in that app; Social Desk never sends by itself.
+  // ---------- send to customer: one link, one Copy button ----------
+  // opts: { kind, link, linkNote, extra, onSent(), answers }
+  // The person pastes the link in any app they like (WhatsApp, Messenger, email…). The customer opens it on a
+  // phone or computer, sees the document and its PDF, signs with their name and accepts/confirms or rejects.
   function sendPanel(opts) {
     const what = opts.kind === 'quote' ? 'quote' : 'invoice';
-    const email = (opts.client?.contact ?? '').match(/[^\s@,;·]+@[^\s@,;·]+\.[^\s@,;·]+/)?.[0] ?? '';
-    const phone = (opts.client?.contact ?? '').replace(email, '').replace(/[^\d+]/g, '');
-    const title = `${what[0].toUpperCase() + what.slice(1)} ${opts.number} from ${opts.company}`;
-    const ask = opts.kind === 'quote' ? (opts.link ? 'You can view and accept it here:' : 'Please reply "I accept" to approve it.') : (opts.link ? 'You can view it here:' : '');
-    const text = [`Hello ${opts.client?.name ?? ''},`, '', `Here is ${what} ${opts.number} from ${opts.company}: ${money(opts.totalCents)} CAD, ${opts.kind === 'quote' ? 'valid until' : 'due'} ${opts.until}.`, ask, opts.link ?? '', '', 'Thank you!']
-      .filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
     const note = h('span', { class: 'inv-hint', role: 'status' });
-    const sent = () => { try { opts.onSent?.(); } catch { /* recording is best effort */ } };
-    const enc = encodeURIComponent;
-    const apps = h('div', { class: 'inv-apps', hidden: true },
-      [['WhatsApp', `https://wa.me/${phone.replace(/^\+/, '')}?text=${enc(text)}`], ['Messenger', `fb-messenger://share/?link=${enc(opts.link ?? '')}`, !opts.link],
-        ['Telegram', `https://t.me/share/url?url=${enc(opts.link ?? '')}&text=${enc(text)}`], ['Email', `mailto:${enc(email)}?subject=${enc(title)}&body=${enc(text)}`],
-        ['Text message', `sms:${phone}?&body=${enc(text)}`]]
-        .filter(([, , hide]) => !hide).map(([label, href]) => h('a', { class: 'button-link', href, target: '_blank', rel: 'noopener', onclick: sent }, label)));
-    const copyBtn = h('button', { type: 'button', class: 'primary' }, opts.link ? 'Copy link' : 'Copy message');
-    copyBtn.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(opts.link ?? text); note.textContent = opts.link ? 'Link copied — paste it in any chat or email.' : 'Message copied.'; sent(); }
-      catch { note.textContent = 'Copy was blocked here: use Share instead.'; }
-    });
-    const shareBtn = h('button', { type: 'button', class: 'inv-share' }, 'Share…');
-    shareBtn.addEventListener('click', async () => {
-      const data = { title, text: opts.link ? text.replace(opts.link, '').trim() : text, ...(opts.link ? { url: opts.link } : {}) };
-      try {
-        const file = opts.pdfFile ? await opts.pdfFile().catch(() => null) : null;
-        if (file && navigator.canShare?.({ files: [file] })) data.files = [file];
-        if (navigator.share && (!navigator.canShare || navigator.canShare(data))) { await navigator.share(data); sent(); return; }
-      } catch (e) { if (e?.name === 'AbortError') return; }
-      apps.hidden = !apps.hidden; // no share sheet here: pick the app
-    });
-    return h('div', { class: 'card inv-send' }, h('h2', {}, 'Send to customer'),
-      opts.link ? h('input', { id: 'send_link', value: opts.link, readonly: true, 'aria-label': 'Customer link', onfocus: (e) => e.target.select() }) : opts.linkNote ?? null,
-      h('div', { class: 'row' }, copyBtn, shareBtn, note), apps,
-      h('p', { class: 'inv-hint' }, `Share opens WhatsApp, Messenger, email or any app on your device with the ${what} ready; you press send there.`),
-      opts.answers ?? null);
+    let body;
+    if (opts.link) {
+      const copyBtn = h('button', { type: 'button', class: 'primary' }, `Copy ${what} link`);
+      copyBtn.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(opts.link); note.textContent = 'Copied. Paste it in WhatsApp, Messenger, email or any app.'; try { opts.onSent?.(); } catch { /* best effort */ } }
+        catch { note.textContent = 'Copy was blocked: select the link above and copy it.'; }
+      });
+      body = [h('input', { id: 'send_link', value: opts.link, readonly: true, 'aria-label': `${what} link`, onfocus: (e) => e.target.select() }), h('div', { class: 'row' }, copyBtn, note),
+        h('p', { class: 'inv-hint' }, `The customer opens the link on any phone or computer, sees the ${what} and its PDF, signs with their name and ${opts.kind === 'quote' ? 'accepts or rejects it' : 'confirms or rejects it'}. Their answer shows below and in your reports.`)];
+    } else body = [opts.linkNote ?? null, opts.extra ?? null];
+    return h('div', { class: 'card inv-send' }, h('h2', {}, 'Send to customer'), body, opts.answers ?? null);
   }
 
   window.SocialDeskInvoice = { PROVINCES, taxFor, totals, lineCents, money, clean, issueProblems, form, sendPanel };

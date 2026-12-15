@@ -239,8 +239,7 @@ nav.side .who button { color: var(--sd-ink2); border-color: var(--sd-line2); }
 .inv-totals .grand { font-weight: 700; border-top: 1px solid var(--sd-line); margin-top: 4px; padding-top: 8px; font-size: 17px; }
 .inv-banner { background: #FEF2F2; color: #B91C1C; border: 1px solid #FCA5A5; border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-weight: 600; font-size: 14px; }
 .inv-send #send_link { margin-bottom: 10px; }
-.inv-share { font-weight: 600; }
-.inv-apps { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
 .inv-answer { border-left: 4px solid var(--sd-good); }
 @media (max-width: 820px) {
   .inv-grid { grid-template-columns: minmax(0, 1fr); }
