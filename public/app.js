@@ -321,119 +321,49 @@
     ta.focus();
   }
 
-  function itemRow(it = {}) {
-    const f = {
-      description: h('input', { value: it.description ?? '', 'aria-label': 'Description' }),
-      quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
-      unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }),
-      discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected (not registered)']].map(([v, l]) => h('option', { value: v, selected: (it.tax_status ?? '') === v }, l))),
-      tax: h('select', { 'aria-label': 'Tax type' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: Object.keys(it.taxes ?? {})[0] === t }, t || '—'))),
-      rate: h('input', { value: Object.values(it.taxes ?? {})[0] ?? '', inputmode: 'decimal', 'aria-label': 'Tax rate %', placeholder: '%' }),
-    };
-    const tr = h('tr', {}, h('td', {}, f.description), h('td', {}, f.quantity), h('td', {}, f.unit_price), h('td', {}, f.discount), h('td', {}, f.tax_status), h('td', {}, f.tax), h('td', {}, f.rate),
-      h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { tr.remove(); tr.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    // People type prices as "$400", "1,200" or "13%": keep only the number.
-    const n = (el) => el.value.replace(/[$\s,%]/g, '');
-    tr.read = () => ({ description: f.description.value, quantity: n(f.quantity), unit_price: n(f.unit_price), discount: n(f.discount) || '0',
-      tax_status: f.tax_status.value, taxes: f.tax_status.value === 'taxable' && f.tax.value ? { [f.tax.value]: n(f.rate) } : {} });
-    return tr;
-  }
-
+  // ---------- the simple quote/invoice form (shared/invoice.js) ----------
+  const INV = window.SocialDeskInvoice;
   async function billingEditor({ company, main }, doc, prefill) {
     const full = await api(`/api/companies/${company.id}`);
-    const isNew = !doc;
-    const kindSel = h('select', { id: 'kind', disabled: !isNew }, h('option', { value: 'quote' }, 'Quote'), h('option', { value: 'invoice' }, 'Invoice'));
-    kindSel.value = doc?.kind ?? (prefill?.kind === 'Invoice' ? 'invoice' : 'quote');
-    const field = (key, label, value, attrs = {}) => {
-      const input = attrs.textarea ? h('textarea', { id: key, value: value ?? '' }) : h('input', { id: key, value: value ?? '', ...attrs });
-      const wrap = h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: key }, label), input);
-      return { input, wrap };
-    };
     const b = doc?.body ?? {};
-    const fields = {
-      client_name: field('client_name', 'Customer name *', doc?.client.name ?? prefill?.person),
-      client_address: field('client_address', 'Customer address *', doc?.client.address),
-      client_contact: field('client_contact', 'Customer contact (email/phone)', doc?.client.contact ?? prefill?.email?.replace(/,$/, '')),
-      issued_on: field('issued_on', 'Issue date *', doc?.issued_on ?? prefill?.issued ?? today(), { type: 'date' }),
-      until_on: field('until_on', 'Valid until / due date *', doc?.until_on ?? prefill?.due ?? plusDays(14), { type: 'date' }),
-      manual_number: field('manual_number', 'Own reference (optional, else automatic)', b.manual_number ?? prefill?.title, { placeholder: 'Automatic: QT-YYYY-0001 / INV-YYYY-0001' }),
-      place_of_supply: field('place_of_supply', 'Place of supply', b.place_of_supply || full.place_of_supply),
-      delivery: field('delivery', 'Delivery or service period', b.delivery),
-      terms: field('terms', 'Scope and payment terms *', b.terms || full.default_terms, { textarea: true, full: true }),
-      payment_instructions: field('payment_instructions', 'Payment instructions (required on invoices)', b.payment_instructions || full.payment_instructions, { textarea: true, full: true }),
-      notes: field('notes', 'Internal notes (not printed)', b.notes ?? prefill?.notes, { textarea: true, full: true }),
-    };
-    const taxOk = h('input', { type: 'checkbox', id: 'taxok', checked: b.tax_confirmed === true });
-    const sigSup = h('input', { type: 'checkbox', id: 'sigsup', checked: b.signatures?.includes('supplier') });
-    const sigCus = h('input', { type: 'checkbox', id: 'sigcus', checked: b.signatures?.includes('customer') });
-    const tbody = h('tbody');
-    const startItems = b.items?.length ? b.items : [{ description: '', quantity: '1', unit_price: prefill?.base ?? '' }];
-    startItems.forEach((it) => tbody.append(itemRow(it)));
-    const totalsBox = h('div', { class: 'totals' });
-    const out = h('div');
-
-    const read = () => ({
-      kind: kindSel.value, version: doc?.version,
-      client: { name: fields.client_name.input.value, address: fields.client_address.input.value, contact: fields.client_contact.input.value },
-      issued_on: fields.issued_on.input.value, until_on: fields.until_on.input.value, manual_number: fields.manual_number.input.value,
-      place_of_supply: fields.place_of_supply.input.value, delivery: fields.delivery.input.value, terms: fields.terms.input.value,
-      payment_instructions: fields.payment_instructions.input.value, notes: fields.notes.input.value, tax_confirmed: taxOk.checked,
-      signatures: [sigSup.checked && 'supplier', sigCus.checked && 'customer'].filter(Boolean),
-      items: [...tbody.children].map((tr) => tr.read()),
-    });
-    const markMissing = () => {
-      for (const k of ['client_name', 'client_address', 'issued_on', 'until_on']) fields[k].wrap.classList.toggle('missing', !fields[k].input.value.trim());
-      fields.terms.wrap.classList.toggle('missing', !fields.terms.input.value.trim());
-      fields.payment_instructions.wrap.classList.toggle('missing', kindSel.value === 'invoice' && !fields.payment_instructions.input.value.trim());
-    };
-    let timer;
-    const refresh = () => {
-      markMissing();
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const t = await api('/api/preview-totals', { method: 'POST', body: { kind: kindSel.value, items: read().items } }).catch((e) => ({ error: e.message }));
-        if (t.error) { totalsBox.replaceChildren(h('div', { class: 'hint' }, t.error)); return; }
-        totalsBox.replaceChildren(h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal_cents))),
-          ...t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.amount_cents)))),
-          h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total_cents))));
-      }, 250);
-    };
-
-    const save = h('button', { class: 'primary' }, isNew ? 'Save draft' : 'Save changes');
+    const start = doc ? { kind: doc.kind, client: doc.client, issued: doc.issued_on, until: doc.until_on, notes: b.terms ?? '',
+      tax_mode: b.tax_mode ?? (b.items?.some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'),
+      lines: (b.items ?? []).map((it) => ({ description: it.description, quantity: it.quantity, unit_price: it.unit_price })) }
+      : { kind: prefill?.kind === 'Quote' ? 'quote' : 'invoice', client: { name: prefill?.person ?? '', contact: (prefill?.email ?? '').replace(/,$/, ''), address: '' },
+        issued: prefill?.issued ?? today(), until: prefill?.due ?? plusDays(14), notes: full.default_terms ?? '',
+        lines: [{ description: prefill?.description ?? prefill?.title ?? '', quantity: '1', unit_price: prefill?.base ?? '' }] };
     const idem = uuid();
-    save.addEventListener('click', busy(save, async () => {
-      try {
-        if (isNew) {
-          const r = await api(`/api/companies/${company.id}/documents`, { method: 'POST', body: read(), headers: { 'Idempotency-Key': idem } });
-          sessionStorage.removeItem('sd-prefill');
-          go(company.id, 'billing', 'doc', r.id);
-        } else {
-          await api(`/api/companies/${company.id}/documents/${doc.id}`, { method: 'PUT', body: read() });
-          render();
-        }
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
+    const f = INV.form({ doc: start, company: full, kindLocked: !!doc, voice: (field) => voice(field, 'Speak'), prefilled: !!prefill, saveLabel: doc ? 'Save changes' : 'Save draft',
+      onCancel: () => (doc ? render() : go(company.id, 'billing')),
+      onSave: async (v) => {
+        const body = { kind: v.kind, client: v.client, issued_on: v.issued, until_on: v.until, items: v.lines, tax_mode: v.tax_mode, notes: v.notes, version: doc?.version };
+        if (doc) { await api(`/api/companies/${company.id}/documents/${doc.id}`, { method: 'PUT', body }); location.hash = `#/c/${company.id}/billing/doc/${doc.id}`; render(); return; }
+        const r = await api(`/api/companies/${company.id}/documents`, { method: 'POST', body, headers: { 'Idempotency-Key': idem } });
+        sessionStorage.removeItem('sd-prefill');
+        go(company.id, 'billing', 'doc', r.id);
+      } });
+    add(main, h('h1', {}, doc ? `Edit ${doc.kind}` : 'New invoice or quote'), f);
+  }
 
-    const kindWrap = h('div', {}, h('label', { for: 'kind' }, 'Type'), kindSel);
-    const regs = [full.gst_hst && `GST/HST ${full.gst_hst}`, full.pst && `PST ${full.pst}`, full.qst && `QST ${full.qst}`, full.rst && `RST ${full.rst}`].filter(Boolean);
-    const container = h('div', { class: 'card' },
-      h('div', { class: 'grid3' }, kindWrap, fields.issued_on.wrap, fields.until_on.wrap,
-        fields.client_name.wrap, fields.client_address.wrap, fields.client_contact.wrap,
-        fields.manual_number.wrap, fields.place_of_supply.wrap, fields.delivery.wrap),
-      h('h2', {}, 'Line items'),
-      h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
-      h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), totalsBox),
-      h('p', { class: 'hint' }, regs.length ? `Registrations printed from Invoice settings: ${regs.join(' · ')}` : 'No tax registration saved in Quotes & Invoices → Invoice settings. Taxable lines need the matching registration before issuing.'),
-      h('div', { class: 'grid2' }, fields.terms.wrap, fields.payment_instructions.wrap, fields.notes.wrap),
-      h('div', { class: 'row' }, h('label', { for: 'taxok', class: 'row' }, taxOk, 'I confirmed the tax status, rates and place of supply for this transaction')),
-      h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Optional signature boxes:'), h('label', { class: 'row', for: 'sigsup' }, sigSup, 'Supplier'), h('label', { class: 'row', for: 'sigcus' }, sigCus, 'Customer')),
-      out, h('div', { class: 'row' }, save, h('button', { onclick: () => (isNew ? go(company.id, 'billing') : render()) }, 'Cancel')));
-    container.addEventListener('input', refresh);
-    container.addEventListener('change', refresh);
-    add(main, h('h1', {}, isNew ? 'New quote or invoice' : `Edit draft ${doc.kind}`),
-      prefill ? notice('info', 'Filled from your Chat request. Check every field; highlighted ones still need an answer.') : null, container);
-    refresh();
+  // Send to customer: a link the customer opens to see and accept/confirm, plus WhatsApp, email and PDF.
+  async function sendCard(company, d, base) {
+    const info = await api(`${base}/share`);
+    const holder = h('div');
+    const draw = (link) => {
+      const make = h('button', { class: 'primary' }, info.live && !link ? 'Make a new link' : 'Create customer link');
+      make.addEventListener('click', busy(make, async () => { const r = await api(`${base}/share`, { method: 'POST', body: { renew: info.live && !link } }); draw(r.link); }));
+      const a = info.answer;
+      const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
+        a ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Declined', confirmed: 'Confirmed received' }[a.answer]} by ${a.name} on ${new Date(a.at).toLocaleString('en-CA')}${a.note ? ` — “${a.note}”` : ''}`)
+          : h('p', { class: 'hint' }, info.viewed_at ? `The customer opened the link on ${new Date(info.viewed_at).toLocaleString('en-CA')}. No answer yet.` : 'No answer yet. When the customer accepts or confirms through the link, it shows here and in your reports.'),
+        d.kind === 'quote' && ['issued', 'sent'].includes(d.status) ? h('div', { class: 'row' }, h('button', { onclick: async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); } }, 'Customer accepted by phone or message')) : null);
+      holder.replaceChildren(INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: d.total_cents, until: d.until_on, company: company.name, link,
+        linkNote: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A customer link exists. For safety it can only be shown when it is made: make a new link to copy it again (the old one stops working).' : `Make a link the customer can open to see the ${d.kind}${d.kind === 'quote' ? ' and accept it' : ''}.`), make),
+        pdf: d.has_pdf ? async () => window.open(`${base}/pdf`, '_blank') : null, answers,
+        onSent: () => { if (d.status === 'issued') api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }).catch(() => {}); } }));
+    };
+    draw(info.link);
+    return holder;
   }
 
   async function billingDoc(ctx) {
@@ -448,12 +378,10 @@
     if (d.status === 'draft' && canWrite) {
       actions.push(act('Edit', async () => { location.hash = `#/c/${company.id}/billing/doc/${d.id}/edit`; }));
       actions.push(act('Preview PDF', () => openPdf(`${base}/preview`, { method: 'POST', body: {} })));
-      actions.push(act(`Issue ${d.kind}…`, async () => confirmIssue(company, d, out), 'primary'));
+      actions.push(act(`Issue ${d.kind} and send…`, async () => confirmIssue(company, d, out), 'primary'));
     } else if (d.has_pdf) {
       actions.push(h('a', { href: `${base}/pdf`, target: '_blank', rel: 'noopener', class: 'button-link' }, 'Open PDF'));
     }
-    if (canWrite && ['issued'].includes(d.status)) actions.push(act('Mark as sent (manually)', async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }); render(); }));
-    if (canWrite && d.kind === 'quote' && ['issued', 'sent'].includes(d.status)) actions.push(act('Mark accepted', async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); }));
     if (canWrite && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) {
       const idem = uuid();
       actions.push(act('Create invoice from quote', async () => { const x = await api(`${base}/convert`, { method: 'POST', body: { until_on: plusDays(14) }, headers: { 'Idempotency-Key': idem } }); go(company.id, 'billing', 'doc', x.id); }));
@@ -481,17 +409,18 @@
       d.status === 'void' ? notice('warn', `Voided: ${d.void_reason}. The issued PDF is kept for your records.`) : null,
       d.status === 'draft' ? notice('info', 'Draft — not issued. No number is used until you issue it.') : null,
       h('div', { class: 'card' },
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit'), h('th', { class: 'num' }, 'Discount'), h('th', {}, 'Tax'))),
-          h('tbody', {}, d.body.items.map((it) => h('tr', {}, h('td', {}, it.description), h('td', { class: 'num' }, it.quantity), h('td', { class: 'num' }, '$' + it.unit_price), h('td', { class: 'num' }, it.discount && it.discount !== '0' ? '$' + it.discount : '—'),
-            h('td', {}, Object.entries(it.taxes).map(([k, v]) => `${k} ${v}%`).join(', ') || it.tax_status.replace('_', '-')))))),
+        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Tax'))),
+          h('tbody', {}, d.body.items.map((it) => h('tr', {}, h('td', {}, it.description), h('td', { class: 'num' }, it.quantity), h('td', { class: 'num' }, '$' + it.unit_price),
+            h('td', {}, Object.entries(it.taxes).map(([k, v]) => `${k} ${v}%`).join(', ') || 'No tax'))))),
         h('div', { class: 'totals' }, h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(d.subtotal_cents))), h('div', {}, h('span', {}, 'Tax'), h('span', {}, money(d.tax_cents))),
           h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(d.total_cents))),
           d.kind === 'invoice' ? h('div', {}, h('span', {}, 'Paid'), h('span', {}, money(d.paid_cents))) : null,
           d.kind === 'invoice' ? h('div', { class: 'grand' }, h('span', {}, 'Balance'), h('span', {}, money(d.balance_cents))) : null)),
       out, h('div', { class: 'row' }, actions),
+      canWrite && d.number && d.status !== 'void' ? await sendCard(company, d, base) : null,
       payForm,
       d.payments.length ? h('div', { class: 'card' }, h('h2', {}, 'Payments recorded'), h('table', {}, h('tbody', {}, d.payments.map((p) => h('tr', {}, h('td', {}, p.received_on), h('td', {}, p.method || '—'), h('td', { class: 'num' }, money(p.amount_cents))))))) : null,
-      d.body.notes ? h('div', { class: 'card' }, h('h2', {}, 'Internal notes'), d.body.notes) : null);
+      d.body.terms ? h('div', { class: 'card' }, h('h2', {}, 'Notes and terms'), h('div', { class: 'article-body' }, d.body.terms)) : null);
   }
 
   function confirmIssue(company, d, out) {
@@ -501,13 +430,13 @@
       try {
         const r = await api(`/api/companies/${company.id}/documents/${d.id}/issue`, { method: 'POST', body: { version: d.version } });
         dlg.close(); dlg.remove(); render();
-        setTimeout(() => document.getElementById('main')?.prepend(notice('ok', `Issued as ${r.number}. The PDF is saved with this record.`)), 50);
+        setTimeout(() => document.getElementById('main')?.prepend(notice('ok', `Issued as ${r.number}. Send it below.`)), 50);
       } catch (e) { dlg.close(); dlg.remove(); out.replaceChildren(notice('error', e.message)); }
     }));
     dlg.append(h('h2', { id: 'dlgt' }, `Issue this ${d.kind}?`),
       h('dl', { class: 'facts' }, h('dt', {}, 'Company'), h('dd', {}, company.name), h('dt', {}, 'Customer'), h('dd', {}, d.client.name),
-        h('dt', {}, 'Total'), h('dd', {}, money(d.total_cents) + ' CAD'), h('dt', {}, 'Number'), h('dd', {}, d.body.manual_number || 'Next automatic number')),
-      h('p', { class: 'hint' }, 'Issuing locks the content and saves the PDF. It is not sent to anyone. Later changes need a void and reissue.'),
+        h('dt', {}, 'Total'), h('dd', {}, money(d.total_cents) + ' CAD'), h('dt', {}, 'Number'), h('dd', {}, 'Next number')),
+      h('p', { class: 'hint' }, 'Issuing gives it a number, locks it and saves the PDF. Then you choose how to send it. Nothing is sent by itself.'),
       h('div', { class: 'row' }, ok, h('button', { onclick: () => { dlg.close(); dlg.remove(); } }, 'Cancel')));
     document.body.append(dlg);
     dlg.showModal();
@@ -1269,22 +1198,22 @@
   async function billingSettings({ company, main }) {
     const isAdmin = ['owner', 'admin'].includes(company.role);
     const c = await api(`/api/companies/${company.id}`);
-    const fs = {};
-    const f = (k, l, attrs = {}) => { fs[k] = attrs.textarea ? h('textarea', { id: k, value: c[k] ?? '', disabled: !isAdmin }) : h('input', { id: k, value: c[k] ?? '', disabled: !isAdmin }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, l), fs[k]); };
-    const pos = h('select', { id: 'logo_position', disabled: !isAdmin }, ['left', 'centre', 'right'].map((p) => h('option', { value: p, selected: c.logo_position === p }, p)));
+    const gst = h('input', { id: 'gst_hst', value: c.gst_hst ?? '', disabled: !isAdmin, placeholder: '9 digits, or 123456789RT0001' });
+    const prov = h('select', { id: 'province', disabled: !isAdmin }, Object.entries(INV.PROVINCES).map(([k, [name, lbl, rate]]) => h('option', { value: k, selected: (c.province || 'ON') === k }, `${name} — ${lbl} ${rate}%`)));
+    const terms = h('textarea', { id: 'default_terms', value: c.default_terms ?? '', disabled: !isAdmin, placeholder: 'e.g. Pay by e-Transfer to billing@yourcompany.ca within 14 days.' });
     const out = h('div');
     const save = h('button', { class: 'primary', disabled: !isAdmin }, 'Save invoice settings');
     save.addEventListener('click', busy(save, async () => {
-      try {
-        await api(`/api/companies/${company.id}`, { method: 'PUT', body: { ...Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value])), logo_position: pos.value } });
-        out.replaceChildren(notice('ok', 'Saved. New documents use these details; issued PDFs are unchanged.'));
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+      try { await api(`/api/companies/${company.id}`, { method: 'PUT', body: { gst_hst: gst.value, province: prov.value, default_terms: terms.value } }); out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.')); }
+      catch (e) { out.replaceChildren(notice('error', e.message)); }
     }));
     add(main, h('a', { href: `#/c/${company.id}/billing` }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
       h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, f('gst_hst', 'GST/HST registration (verified) — needed to charge tax'), f('trading_name', 'Trading name (if different)'), f('pst', 'PST registration'), f('qst', 'QST registration'), f('rst', 'RST registration'),
-        f('place_of_supply', 'Usual place of supply'), f('default_terms', 'Default terms', { textarea: true }), f('payment_instructions', 'Default payment instructions', { textarea: true }),
-        h('div', {}, h('label', { for: 'logo_position' }, 'Logo position on documents'), pos)), out, h('div', { class: 'row' }, save)));
+      h('div', { class: 'card' }, h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'province' }, 'Your province (sets the GST/HST rate)'), prov),
+        h('div', {}, h('label', { for: 'gst_hst' }, 'GST/HST number — only if you are registered'), gst),
+        h('div', { class: 'full' }, h('label', { for: 'default_terms' }, 'Default notes and payment terms (printed; you can change them on each document)'), terms)),
+        h('p', { class: 'hint' }, 'Not registered for GST/HST? Leave the number empty: your documents are made without tax.'), out, h('div', { class: 'row' }, save)));
     if (!isAdmin) return;
     const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
     const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices (INV)'), h('option', { value: 'quote' }, 'Quotes (QT)'));

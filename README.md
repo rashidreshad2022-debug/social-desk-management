@@ -120,3 +120,11 @@ Both editions share one Home page and layout: `shared/home.js` and `shared/home.
 - **Search** in the header across every section's records; the bell counts items waiting for approval; on phones a bottom tab bar (Home, Tools, Approvals, Reports, Settings).
 
 Home page data: the web edition serves `GET /api/companies/<id>/home` (staff get only their own tasks) and `POST /api/companies/<id>/feedback`; the Claude edition builds the same data from its live database, so every number updates as records change.
+
+## Quotes and invoices (both editions)
+
+- **One simple form** (`shared/invoice.js`): customer name (the only required customer field), email or phone, address (optional), date, due date, items (description, quantity, price), one tax choice for the whole document, and notes/payment terms. Missing required fields turn red and a banner lists them; nothing is saved until they are filled.
+- **Tax:** "No tax (not registered)" or GST/HST at the rate of the company's province (Invoice settings). Charging GST/HST needs the GST/HST number before issuing. PST, RST and QST are not added by this form.
+- **Send to customer:** after issuing, copy a message for WhatsApp or email (opened on your own device; nothing is sent by Social Desk) or download the PDF.
+  - **Web edition:** a customer link (`/d/<token>`). The customer opens it without an account, sees the document and PDF, and accepts or declines a quote, or confirms an invoice. Opening and answers appear on the document, in Activity and in the Home reports. A new link replaces the old one; voiding stops it. Set `SD_BASE_URL` so links use your public address, and `SD_SECRET_KEY` so a link can be shown again later.
+  - **Claude edition:** the page lives in the owner's Claude account, which customers cannot open, so there is no customer link. Send the PDF or the message, then record the customer's answer on the document.

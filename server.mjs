@@ -12,13 +12,15 @@ import * as video from './lib/video.mjs';
 import * as ai from './lib/ai.mjs';
 import * as gmail from './lib/gmail.mjs';
 import * as home from './lib/home.mjs';
+import * as share from './lib/share.mjs';
+import { publicPage, readForm } from './lib/public-page.mjs';
 import { createReadStream } from 'node:fs';
 import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js',
   '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg',
-  '/home.js': 'home.js', '/home.css': 'home.css' };
+  '/home.js': 'home.js', '/home.css': 'home.css', '/invoice.js': 'invoice.js', '/share.css': 'share.css' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -31,6 +33,13 @@ const MODULES = [
   { key: 'marketplace', name: 'Marketplace', state: 'live', phase: 3, note: 'Listing drafts and reply templates. You list by hand.' },
   { key: 'video', name: 'Video Editing', state: 'live', phase: 3, note: 'Upload, pause cuts, render. Filler-word detection not included yet.' },
 ];
+
+// Browsers send "Origin: null" when the page's referrer policy is no-referrer; that is not another site.
+function crossSite(req) {
+  const o = req.headers.origin;
+  if (!o || o === 'null') return false;
+  try { return new URL(o).host !== req.headers.host; } catch { return true; }
+}
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -62,6 +71,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   db.exec(video.VIDEO_SCHEMA);
   db.exec(gmail.GMAIL_SCHEMA);
   db.exec(home.HOME_SCHEMA);
+  db.exec(share.SHARE_SCHEMA);
   video.markInterrupted(db);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -74,7 +84,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   function companyView(c, role) {
     return {
       id: c.id, role, legal_name: c.legal_name, trading_name: c.trading_name, address: c.address, contact: c.contact,
-      owner_name: c.owner_name, phone: c.phone, email: c.email,
+      owner_name: c.owner_name, phone: c.phone, email: c.email, province: c.province || 'ON',
       gst_hst: c.gst_hst, pst: c.pst, qst: c.qst, rst: c.rst, place_of_supply: c.place_of_supply,
       default_terms: c.default_terms, payment_instructions: c.payment_instructions, timezone: c.timezone,
       has_logo: !!c.logo_png, logo_position: c.logo_position,
@@ -95,10 +105,40 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       return res.end(await readFile(new URL(file, PUBLIC)));
     }
     if (path === '/healthz') return send(200, { ok: true });
+    // ---- Customer page for a shared quote or invoice (no account; the link is the key) ----
+    const pub = path.match(/^\/d\/([A-Za-z0-9_-]{20,64})(\/pdf|\/logo)?$/);
+    if (pub) {
+      const found = share.byToken(db, pub[1]);
+      const page = (status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }); res.end(html); };
+      if (!found || !licenceActive(found.company)) return page(404, publicPage(null));
+      if (pub[2] === '/pdf' && req.method === 'GET') {
+        if (!found.doc.pdf) throw new HttpError(404, 'Not found.');
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${found.doc.number}.pdf"` });
+        return res.end(Buffer.from(found.doc.pdf));
+      }
+      if (pub[2] === '/logo' && req.method === 'GET') {
+        if (!found.company.logo_png) throw new HttpError(404, 'Not found.');
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return res.end(Buffer.from(found.company.logo_png));
+      }
+      if (!pub[2] && req.method === 'POST') {
+        if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+        let problem = null;
+        try { share.answer(db, found, await readForm(req)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
+        if (problem) return page(400, publicPage(share.byToken(db, pub[1]), problem, pub[1]));
+        res.writeHead(303, { Location: `/d/${pub[1]}`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (!pub[2] && req.method === 'GET') {
+        share.markViewed(db, found);
+        return page(200, publicPage(share.byToken(db, pub[1]), null, pub[1]));
+      }
+      throw new HttpError(404, 'Not found.');
+    }
     if (!path.startsWith('/api/')) throw new HttpError(404, 'Not found.');
 
     // Cross-site writes are refused: same-site cookie, Origin check, and a per-session CSRF token.
-    if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
+    if (req.method !== 'GET' && crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
     const json = req.method === 'GET' || path.endsWith('/videos/upload') ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 15_000_000 : 300_000);
@@ -206,7 +246,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       // (Quotes & Invoices) are saved from separate forms.
       need(ADMIN);
       const LIMITS = { legal_name: 220, trading_name: 220, owner_name: 120, phone: 40, email: 160, address: 220, contact: 220, gst_hst: 20, pst: 36, qst: 36, rst: 36,
-        place_of_supply: 100, default_terms: 1200, payment_instructions: 520, timezone: 60, logo_position: 10 };
+        place_of_supply: 100, default_terms: 1200, payment_instructions: 520, timezone: 60, logo_position: 10, province: 2 };
       const set = {};
       for (const [k, max] of Object.entries(LIMITS)) {
         if (!Object.hasOwn(json, k)) continue;
@@ -224,6 +264,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       for (const k of ['pst', 'qst', 'rst']) if (k in set) set[k] = set[k] || null;
       if ('logo_position' in set && !['left', 'centre', 'right'].includes(set.logo_position)) throw new HttpError(400, 'Choose a logo position.');
       if ('timezone' in set) set.timezone ||= 'America/Toronto';
+      if ('province' in set && !billing.PROVINCES[set.province]) throw new HttpError(400, 'Choose your province.');
       // Quotes and invoices print one contact line: kept in step with the profile's phone and email.
       if (('phone' in set || 'email' in set) && !('contact' in set)) {
         set.contact = [set.phone ?? company.phone, set.email ?? company.email].filter(Boolean).join(' · ');
@@ -273,7 +314,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       need(WRITE);
       const key = req.headers['idempotency-key'];
       if (key && !/^[A-Za-z0-9-]{8,80}$/.test(key)) throw new HttpError(400, 'Invalid idempotency key.');
-      const r = billing.createDraft(db, { companyId: cid, userId: user.id, kind: json.kind, input: json, idemKey: key });
+      const r = billing.createDraft(db, { companyId: cid, userId: user.id, kind: json.kind, input: json, idemKey: key, company });
       return send(r.duplicate ? 200 : 201, r);
     }
     const d = sub.match(/^\/documents\/([0-9a-f-]{36})(\/[a-z]+)?$/);
@@ -299,7 +340,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       }
       need(WRITE);
       if (action === '' && req.method === 'PUT') {
-        billing.updateDraft(db, { companyId: cid, userId: user.id, docId, input: json, version: json.version });
+        billing.updateDraft(db, { companyId: cid, userId: user.id, docId, input: json, version: json.version, company });
         return send(200, billing.present(db, billing.getDoc(db, cid, docId)));
       }
       if (action === '/issue' && req.method === 'POST') {
@@ -308,6 +349,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       }
       if (action === '/status' && req.method === 'POST') {
         billing.setStatus(db, { companyId: cid, userId: user.id, docId, status: json.status, reason: json.reason });
+        if (json.status === 'void') share.revokeFor(db, cid, docId);
         return send(200, { ok: true });
       }
       if (action === '/payments' && req.method === 'POST') {
@@ -317,6 +359,15 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (action === '/convert' && req.method === 'POST') {
         const r = billing.quoteToInvoice(db, { companyId: cid, userId: user.id, quoteId: docId, untilOn: json.until_on, idemKey: req.headers['idempotency-key'] });
         return send(201, r);
+      }
+      // Customer link: the person copies it into WhatsApp or email themselves; nothing is sent from here.
+      if (action === '/share' && req.method === 'GET') {
+        const info = share.linkInfo(db, cid, docId);
+        return send(200, { ...info, token: undefined, link: info.token ? share.linkFor(baseUrl ?? `http://${req.headers.host}`, info.token) : null });
+      }
+      if (action === '/share' && req.method === 'POST') {
+        const r = share.createLink(db, { companyId: cid, userId: user.id, docId, renew: json.renew === true });
+        return send(201, { link: share.linkFor(baseUrl ?? `http://${req.headers.host}`, r.token) });
       }
     }
     // ---- Team Work Center ----

@@ -119,7 +119,7 @@ test('reports count completed work per period and per section, with trends', () 
 
 test('both editions ship the same Home page files, loaded by their pages', () => {
   const app = '../claude-plugin/social-desk-management/skills/social-desk-management/app/';
-  for (const f of ['home.js', 'home.css']) {
+  for (const f of ['home.js', 'home.css', 'invoice.js']) {
     const src = readFileSync(new URL(`../shared/${f}`, import.meta.url), 'utf8');
     assert.equal(readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8'), src, `public/${f} is current`);
     assert.equal(readFileSync(new URL(`${app}${f}`, import.meta.url), 'utf8'), src, `Claude edition ${f} is current`);

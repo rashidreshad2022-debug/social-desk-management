@@ -393,71 +393,39 @@
     add(main, h('h1', {}, 'Quotes & Invoices · Chat'), h('p', { class: 'sub-title' }, 'Type or speak in English or Dari. The form is filled; nothing is guessed.'),
       h('div', { class: 'card' }, h('label', { for: 'instr' }, 'Your request'), ta, voice(ta), h('div', { class: 'row' }, btn), out));
   }
-  function itemRow(it = {}) {
-    if (!it.tax_status && !S.settings.gst_hst) it = { ...it, tax_status: 'not_collected' };
-    const f = {
-      description: h('input', { value: it.description ?? '', 'aria-label': 'Description' }), quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
-      unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }), discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected (not registered)']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
-      tax: h('select', { 'aria-label': 'Tax' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: it.tax === t }, t || '—'))),
-      rate: h('input', { value: it.rate ?? '', inputmode: 'decimal', 'aria-label': 'Rate %', placeholder: '%' }),
-    };
-    const tr = h('tr', {}, Object.values(f).map((x) => h('td', {}, x)), h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { const tb = tr.parentNode; tr.remove(); tb?.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    // People type prices as "$400", "1,200" or "13%": keep only the number.
-    const num = (k, v) => (['quantity', 'unit_price', 'discount', 'rate'].includes(k) ? v.replace(/[$\s,%]/g, '') : v);
-    tr.read = () => Object.fromEntries(Object.entries(f).map(([k, el]) => [k, num(k, el.value.trim())]));
-    return tr;
+  // ---------- the simple quote/invoice form (shared/invoice.js) ----------
+  const INV = window.SocialDeskInvoice;
+  // A saved document in the form's shape, and back. Lines keep the per-line tax fields the totals and PDF use.
+  function formDoc(d) {
+    return { kind: d.kind, client: d.client, issued: d.issued, until: d.until, notes: d.terms ?? '',
+      tax_mode: d.tax_mode ?? ((d.items ?? []).some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'),
+      lines: (d.items ?? []).map((it) => ({ description: it.description, quantity: it.quantity, unit_price: it.unit_price })) };
+  }
+  function docFrom(v) {
+    const t = INV.taxFor(S.settings.province);
+    return { kind: v.kind, client: v.client, issued: v.issued, until: v.until, tax_mode: v.tax_mode, tax_confirmed: true, place: t.province,
+      terms: v.notes || (v.kind === 'quote' ? `This quote is valid until ${v.until}.` : `Payment due by ${v.until}.`),
+      items: v.lines.map((l) => ({ description: l.description, quantity: l.quantity, unit_price: l.unit_price, discount: '0',
+        ...(v.tax_mode === 'gst_hst' ? { tax_status: 'taxable', tax: t.label, rate: t.rate } : { tax_status: 'not_collected' }) })) };
   }
   function billingEditor(main, d) {
     if (!manager()) { add(main, notice('info', 'Only managers edit quotes and invoices.')); return; }
     const pre = d ? null : JSON.parse(sessionStorage.getItem('sd-prefill') ?? 'null');
-    const s = S.settings;
-    const kind = h('select', { id: 'kind', disabled: !!d }, h('option', { value: 'quote' }, 'Quote'), h('option', { value: 'invoice' }, 'Invoice'));
-    kind.value = d?.kind ?? (pre?.kind === 'Invoice' ? 'invoice' : 'quote');
-    const F = {};
-    const fld = (k, label, val, attrs = {}) => { F[k] = attrs.textarea ? h('textarea', { id: k, value: val ?? '' }) : h('input', { id: k, value: val ?? '', ...attrs }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, label), F[k], attrs.voice ? voice(F[k]) : null); };
-    const body = h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'kind' }, 'Type'), kind),
-      fld('issued', 'Issue date *', d?.issued ?? pre?.issued ?? today(), { type: 'date' }), fld('until', 'Valid until / due *', d?.until ?? pre?.due ?? plusDays(14), { type: 'date' }),
-      fld('client_name', 'Customer name *', d?.client?.name ?? pre?.person), fld('client_address', 'Customer address', d?.client?.address), fld('client_contact', 'Customer email/phone', d?.client?.contact ?? pre?.email?.replace(/,$/, '')),
-      fld('manual', 'Own reference (optional)', d?.manual ?? pre?.title, { placeholder: 'Automatic: QT/INV-YYYY-0001' }), fld('place', 'Place of supply', d?.place ?? s.place_of_supply), fld('delivery', 'Delivery / service period', d?.delivery));
-    const tbody = h('tbody');
-    (d?.items?.length ? d.items : [{ quantity: '1', unit_price: pre?.base ?? '' }]).forEach((it) => tbody.append(itemRow(it)));
-    const tot = h('div', { class: 'totals' });
-    const extra = h('div', { class: 'grid2' }, fld('terms', 'Scope and payment terms', d?.terms ?? s.default_terms, { textarea: true, voice: true }), fld('pay', 'Payment instructions (needed to issue an invoice)', d?.pay ?? s.payment_instructions, { textarea: true }), fld('notes', 'Internal notes', d?.notes ?? pre?.notes, { textarea: true, full: true, voice: true }));
-    const taxOk = h('input', { type: 'checkbox', id: 'taxok', checked: d?.tax_confirmed });
-    const out = h('div');
-    const read = () => ({ kind: kind.value, issued: F.issued.value, until: F.until.value, client: { name: F.client_name.value.trim(), address: F.client_address.value.trim(), contact: F.client_contact.value.trim() },
-      manual: F.manual.value.trim(), place: F.place.value.trim(), delivery: F.delivery.value.trim(), terms: F.terms.value.trim(), pay: F.pay.value.trim(), notes: F.notes.value.trim(), tax_confirmed: taxOk.checked, items: [...tbody.children].map((tr) => tr.read()) });
-    const refresh = () => {
-      F.client_name.parentNode.classList.toggle('missing', !F.client_name.value.trim());
-      F.pay.parentNode.classList.toggle('missing', kind.value === 'invoice' && !F.pay.value.trim());
-      try { const t = totals(read().items, kind.value); tot.replaceChildren(h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal))), ...t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.cents)))), h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total)))); }
-      catch (e) { tot.replaceChildren(h('div', { class: 'hint' }, e.message)); }
-    };
-    const saveBtn = h('button', { class: 'primary' }, d ? 'Save changes' : 'Save draft');
-    saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      const v = read();
-      try {
-        if (!v.client.name) { F.client_name.focus(); throw new Error('Enter the customer name.'); }
-        if (v.until < v.issued) throw new Error('The due/valid-until date cannot be before the issue date.');
-        if (v.manual && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(v.manual)) throw new Error('Own reference: letters, digits, - and _ only.');
-        const t = totals(v.items, v.kind);
-        const rec = { ...v, status: 'draft', number: null, total: t.total, updated: nowIso(), created: d?.created ?? nowIso(), by: d?.by ?? S.me, payments: [] };
+    const start = d ? formDoc(d) : { kind: pre?.kind === 'Quote' ? 'quote' : 'invoice', client: { name: pre?.person ?? '', contact: (pre?.email ?? '').replace(/,$/, ''), address: '' },
+      issued: pre?.issued ?? today(), until: pre?.due ?? plusDays(14), notes: S.settings.default_terms ?? '',
+      lines: [{ description: pre?.description ?? pre?.title ?? '', quantity: '1', unit_price: pre?.base ?? '' }] };
+    const f = INV.form({ doc: start, company: S.settings, kindLocked: !!d, voice, prefilled: !!pre, saveLabel: d ? 'Save changes' : 'Save draft',
+      onCancel: () => history.back(),
+      onSave: async (v) => {
+        const rec = docFrom(v);
+        const t = totals(rec.items, rec.kind);
         const ref = d ? S.db.doc(`documents/${d.id}`) : S.db.collection('documents').doc();
-        await ref.set(rec);
+        await ref.set({ ...rec, status: 'draft', number: null, manual: '', total: t.total, updated: nowIso(), created: d?.created ?? nowIso(), by: d?.by ?? S.me, payments: [] });
         sessionStorage.removeItem('sd-prefill');
-        await log(`${v.kind}.${d ? 'update' : 'create'}`, ref.id);
+        await log(`${rec.kind}.${d ? 'update' : 'create'}`, ref.id);
         go(`billing-item--${ref.id}`);
-      } catch (e) { out.replaceChildren(notice('error', `Not saved yet: ${e.message}`)); out.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-    }));
-    const wrap = h('div', { class: 'card' }, body, h('h2', {}, 'Line items'),
-      h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
-      h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), tot),
-      h('p', { class: 'hint' }, s.gst_hst ? `GST/HST ${s.gst_hst} is printed from Invoice settings.` : 'No GST/HST number in Quotes & Invoices → Invoice settings. Taxable lines need it before issuing.'),
-      extra, h('label', { class: 'row', for: 'taxok' }, taxOk, 'I confirmed the tax status, rates and place of supply'), out, h('div', { class: 'row' }, saveBtn, h('button', { onclick: () => history.back() }, 'Cancel')));
-    wrap.addEventListener('input', refresh); wrap.addEventListener('change', refresh);
-    add(main, h('h1', {}, d ? 'Edit draft' : 'New quote or invoice'), pre ? notice('info', 'Filled from your request. Check every field; highlighted ones need an answer.') : null, wrap);
-    refresh();
+      } });
+    add(main, h('h1', {}, d ? `Edit ${d.kind}` : 'New invoice or quote'), f);
   }
 
   async function makePdf(d) {
@@ -504,7 +472,7 @@
     row2('Subtotal', money(t.subtotal)); t.taxes.forEach((x) => row2(x.mark, money(x.cents))); row2('Total (CAD)', money(t.total), true);
     if (d.kind === 'invoice') { row2('Payments received', money(paid)); row2('Balance due', money(t.total - paid), true); }
     y -= 10;
-    for (const [lbl, val] of [['Delivery', d.delivery], ['Terms', d.terms], ...(d.kind === 'invoice' ? [['Payment instructions', d.pay]] : [])]) {
+    for (const [lbl, val] of [['Delivery', d.delivery], ['Notes and terms', d.terms], ...(d.kind === 'invoice' ? [['Payment instructions', d.pay]] : [])]) {
       if (!val) continue;
       text(lbl, 42, 9, bold); y -= 12;
       for (const l of wrapLines(val, 520, 9)) { text(l, 42, 9); y -= 11; }
@@ -520,6 +488,26 @@
     throw new Error('Downloads are not available in this view.');
   }
 
+  // Send to customer: PDF, WhatsApp or email from the person's own device, then record the customer's answer.
+  function sendCard(d, t) {
+    const ref = S.db.doc(`documents/${d.id}`);
+    const r = d.response;
+    const answer = async (kind) => {
+      const upd = { response: { answer: kind, at: nowIso(), by: S.me, via: 'recorded by you' }, updated: nowIso() };
+      if (kind === 'accepted' && ['issued', 'sent'].includes(d.status)) upd.status = 'accepted';
+      await ref.update(upd);
+      await log(`${d.kind}.customer_${kind}`, d.id);
+    };
+    const btn = (label, kind, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, () => answer(kind))); return b; };
+    const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
+      r ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Declined', confirmed: 'Confirmed received' }[r.answer] ?? r.answer} — ${r.via}, ${new Date(r.at).toLocaleString('en-CA')} (${nameOf(r.by)}).`)
+        : h('p', { class: 'hint' }, `When the customer answers by WhatsApp, email or phone, record it here. It shows in your reports.`),
+      h('div', { class: 'row' }, d.kind === 'quote' ? [btn('Customer accepted', 'accepted', 'primary'), btn('Customer declined', 'declined')] : btn('Customer confirmed receipt', 'confirmed', 'primary')));
+    return INV.sendPanel({ kind: d.kind, number: d.number, client: d.client, totalCents: t.total, until: d.until, company: S.settings.legal_name || 'us', link: null,
+      linkNote: h('p', { class: 'hint' }, 'In this edition the customer gets the PDF or the message. A link they can open and accept online is part of the web edition, which has its own server.'),
+      pdf: () => savePdf(d), answers,
+      onSent: () => { if (d.status === 'issued') ref.update({ status: 'sent', updated: nowIso() }).then(() => log(`${d.kind}.sent`, d.id)).catch(() => {}); } });
+  }
   function billingDoc(main, id) {
     const d = S.docs.find((x) => x.id === id);
     if (!d) { add(main, notice(S.loaded.documents ? 'error' : 'info', S.loaded.documents ? 'Not found.' : 'Loading…')); return; }
@@ -530,29 +518,24 @@
     const paid = (d.payments ?? []).reduce((a, p) => a + p.cents, 0);
     const t = (() => { try { return totals(d.items, d.kind); } catch { return { subtotal: 0, tax: 0, taxes: [], total: d.total ?? 0 }; } })();
     const actions = [];
+    const problems = () => INV.issueProblems({ taxMode: d.tax_mode ?? (d.items.some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'), totalCents: t.total, client: d.client, company: S.settings });
     if (manager() && d.status === 'draft') {
       actions.push(act('Edit', async () => go(`billing-item--${d.id}--edit`)));
       actions.push(act('Preview PDF', () => savePdf(d)));
-      actions.push(act(`Issue ${d.kind}…`, async () => {
-        if (!d.tax_confirmed) throw new Error('Confirm the tax treatment in Edit before issuing.');
-        if (d.items.some((it) => it.tax_status === 'taxable') && !S.settings.gst_hst) throw new Error('Add your verified GST/HST number in Quotes & Invoices → Invoice settings before charging tax.');
-        if (d.kind === 'invoice' && !d.pay) throw new Error('Add payment instructions before issuing an invoice.');
-        if (!d.client?.address) throw new Error('Add the customer address (Edit) before issuing.');
-        if (!S.settings.legal_name || !S.settings.address) throw new Error('Add your company name and address in Settings → Company profile first: quotes and invoices need them.');
-        if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing locks it and gives it a number. It is not sent to anyone.`, 'Issue')) return;
+      actions.push(act(`Issue ${d.kind} and send…`, async () => {
+        const p = problems();
+        if (p.length) throw new Error(p.join(' '));
+        if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing gives it a number and locks it. Then you choose how to send it.`, 'Issue')) return;
         const number = await nextNumber(d.kind, d.issued.slice(0, 4), d.manual);
         const seller = { legal_name: S.settings.legal_name, address: S.settings.address, contact: S.settings.contact, gst_hst: S.settings.gst_hst ?? '', logo: S.settings.logo ?? null };
         await ref.update({ status: 'issued', number, issued_at: nowIso(), updated: nowIso(), snapshot: { seller } });
         await log(`${d.kind}.issue`, d.id, { number });
-        toast('ok', `Issued as ${number}.`);
+        toast('ok', `Issued as ${number}. Send it below.`);
       }, 'primary'));
     }
-    if (d.number) actions.push(act('Download PDF', () => savePdf(d)));
-    if (manager() && d.status === 'issued') actions.push(act('Mark as sent (by you)', async () => { await ref.update({ status: 'sent', updated: nowIso() }); await log(`${d.kind}.sent`, d.id); }));
-    if (manager() && d.kind === 'quote' && ['issued', 'sent'].includes(d.status)) actions.push(act('Mark accepted', async () => { await ref.update({ status: 'accepted', updated: nowIso() }); await log('quote.accepted', d.id); }));
     if (manager() && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) actions.push(act('Make invoice from quote', async () => {
       const nref = S.db.collection('documents').doc();
-      await nref.set({ ...d, id: undefined, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });
+      await nref.set({ ...d, id: undefined, response: null, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });
       await log('invoice.from_quote', nref.id, { quote: d.number });
       go(`billing-item--${nref.id}`);
     }));
@@ -580,6 +563,7 @@
         h('div', { class: 'totals' }, h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal))), t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.cents)))),
           h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total))), d.kind === 'invoice' ? h('div', {}, h('span', {}, 'Balance'), h('span', {}, money(t.total - paid))) : null)),
       out, h('div', { class: 'row' }, actions),
+      d.number && d.status !== 'void' && manager() ? sendCard(d, t) : null,
       (d.payments ?? []).length ? h('div', { class: 'card' }, h('h2', {}, 'Payments recorded'), d.payments.map((p) => h('div', {}, `${p.on} · ${money(p.cents)} ${p.method ? `· ${p.method}` : ''}`))) : null,
       h('p', { class: 'hint' }, 'Need the full branded PDF with signature fields? Ask Claude in chat: "Social Desk: make the PDF for ' + (d.number ?? 'this draft') + '".'));
   }
@@ -1035,21 +1019,24 @@
   function billingSettings(main) {
     const admin = ['owner', 'admin'].includes(S.role);
     const s = S.settings;
-    const F = {};
-    const f = (k, l, area) => { F[k] = area ? h('textarea', { id: k, value: s[k] ?? '', disabled: !admin }) : h('input', { id: k, value: s[k] ?? '', disabled: !admin }); return h('div', {}, h('label', { for: k }, l), F[k]); };
+    const gst = h('input', { id: 'gst_hst', value: s.gst_hst ?? '', disabled: !admin, placeholder: '9 digits, or 123456789RT0001' });
+    const prov = h('select', { id: 'province', disabled: !admin }, Object.entries(INV.PROVINCES).map(([k, [name, lbl, rate]]) => h('option', { value: k, selected: (s.province ?? 'ON') === k }, `${name} — ${lbl} ${rate}%`)));
+    const terms = h('textarea', { id: 'default_terms', value: s.default_terms ?? '', disabled: !admin, placeholder: 'e.g. Pay by e-Transfer to billing@yourcompany.ca within 14 days.' });
     const out = h('div');
     const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save invoice settings');
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.trim()]));
-      v.gst_hst = v.gst_hst.replace(/\s/g, '').toUpperCase();
-      if (v.gst_hst && !/^\d{9}(RT\d{4})?$/.test(v.gst_hst)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
-      await save('settings/company', { ...S.settings, ...v, updated: nowIso() }); await log('settings.update');
+      const g = gst.value.replace(/\s/g, '').toUpperCase();
+      if (g && !/^\d{9}(RT\d{4})?$/.test(g)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
+      await save('settings/company', { ...S.settings, gst_hst: g, province: prov.value, default_terms: terms.value.trim(), updated: nowIso() }); await log('settings.update');
       out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.'));
     }));
     add(main, h('a', { href: '#billing' }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
       h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, f('gst_hst', 'GST/HST registration (verified) — needed to charge tax'), f('place_of_supply', 'Usual place of supply'),
-        f('default_terms', 'Default terms', true), f('payment_instructions', 'Default payment instructions', true)), out, h('div', { class: 'row' }, saveBtn)),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'province' }, 'Your province (sets the GST/HST rate)'), prov),
+        h('div', {}, h('label', { for: 'gst_hst' }, 'GST/HST number — only if you are registered'), gst),
+        h('div', { class: 'full' }, h('label', { for: 'default_terms' }, 'Default notes and payment terms (printed; you can change them on each document)'), terms)),
+        h('p', { class: 'hint' }, 'Not registered for GST/HST? Leave the number empty: your documents are made without tax.'), out, h('div', { class: 'row' }, saveBtn)),
       admin ? numberingCard() : null);
   }
   function exportBtn() {

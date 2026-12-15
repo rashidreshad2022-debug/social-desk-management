@@ -1,0 +1,32 @@
+/* Customer page for a shared quote or invoice (lib/public-page.mjs). */
+* { box-sizing: border-box; }
+body { margin: 0; background: #F6F7FB; color: #1E1B2E; font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 780px; margin: 0 auto; padding: 24px 16px 48px; }
+.card { background: #fff; border: 1px solid #E6E8F0; border-radius: 16px; padding: 24px; }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.logo { width: 64px; height: 64px; object-fit: contain; border-radius: 12px; border: 1px solid #E6E8F0; }
+h1 { margin: 0; font-size: 26px; letter-spacing: -0.01em; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: #6B7085; margin: 18px 0 6px; }
+p { margin: 0 0 8px; }
+.muted { color: #6B7085; }
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+th, td { text-align: left; padding: 10px 6px; border-bottom: 1px solid #E6E8F0; vertical-align: top; }
+th { font-size: 12px; color: #6B7085; }
+.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.totals { margin: 12px 0 0 auto; max-width: 300px; }
+.totals div { display: flex; justify-content: space-between; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.totals .grand { font-weight: 700; font-size: 18px; border-top: 1px solid #E6E8F0; margin-top: 4px; padding-top: 8px; }
+.pre { white-space: pre-wrap; }
+.btn, button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #D9DCE8; background: #fff; color: #1E1B2E; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+button.primary { background: #4F46E5; border-color: #4F46E5; color: #fff; }
+.answer { border-top: 1px solid #E6E8F0; margin-top: 20px; padding-top: 4px; }
+label { display: block; font-size: 13px; color: #4B4F63; margin: 10px 0 4px; }
+input, textarea { width: 100%; font: inherit; border: 1px solid #D9DCE8; border-radius: 10px; padding: 10px 12px; }
+textarea { min-height: 70px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.note { border-radius: 10px; padding: 12px 14px; margin-top: 16px; }
+.note.ok { background: #E8F7EE; color: #15803D; }
+.note.bad { background: #FEF2F2; color: #B91C1C; }
+.foot { text-align: center; font-size: 12px; color: #6B7085; margin-top: 16px; }
+@media (max-width: 640px) { .cols { grid-template-columns: 1fr; } h1 { font-size: 22px; } }
