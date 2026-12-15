@@ -1,0 +1,72 @@
+// Quick Assign by voice or text, and task links. All data is fictional.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { startServer, owner, join as joinCo } from './helpers.mjs';
+
+function loadAssign() {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../shared/assign.js', import.meta.url), 'utf8'), { window, document: {}, console });
+  return (text, people, now) => JSON.parse(JSON.stringify(window.SocialDeskAssign.parse(text, people, now)));
+}
+
+test('one sentence, English or Dari, fills person, task, project, day and time', () => {
+  const parse = loadAssign();
+  const people = [{ id: 'f', name: 'Farshid Reshad' }, { id: 's', name: 'Sara Ahmadi' }, { id: 'a', name: 'Ahmad' }];
+  const now = new Date(2026, 11, 15, 12);
+  assert.deepEqual(parse('فرشید رشاد اینه یه کار کامپیوتر مرا ترجمه کن دیدلاین تا 18 دسامبر ساعت 4 بعد از ظهر', people, now),
+    { assignee: 'f', time: '16:00', due: '2026-12-18', title: 'کار کامپیوتر مرا ترجمه کن' });
+  assert.deepEqual(parse('Sara: call the glass supplier, project Atlas, by December 18 at 4 pm', people, now),
+    { assignee: 's', project: 'Atlas', time: '16:00', due: '2026-12-18', title: 'Call the glass supplier' });
+  assert.deepEqual(parse('به احمد بگو پست های هفته را بنویسد، پروژه زمستان، تا ۲۰ دسامبر ساعت ۹ صبح', people, now),
+    { assignee: 'a', project: 'زمستان', time: '09:00', due: '2026-12-20', title: 'پست های هفته را بنویسد' });
+  assert.equal(parse('Ask Ahmad to fix the logo tomorrow at 10 am', people, now).due, '2026-12-16');
+  assert.equal(parse('سارا گزارش ماهانه را آماده کن تا پنجشنبه', people, now).due, '2026-12-17');
+  assert.equal(parse('Sara send invoice in 3 days', people, now).due, '2026-12-18');
+  assert.equal(parse('Someone else do it', people, now).assignee, undefined);
+});
+
+let ctx, boss, co, sam, samId;
+before(async () => {
+  ctx = await startServer();
+  [boss, co] = await owner(ctx, 'boss@assign.example', 'Atlas Studio (fictional)');
+  sam = await joinCo(ctx, boss, co, 'sam@assign.example', 'staff', 'Sam');
+  samId = (await sam.me()).user.id;
+});
+after(() => ctx.stop());
+const P = (p) => `/api/companies/${co}${p}`;
+const post = (path, body) => fetch(ctx.base + path, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
+
+test('task with a deadline time; the person answers through the link with a voice message', async () => {
+  const id = (await boss.req('POST', P('/tasks'), { assignee_id: samId, title: 'Translate the manual (fictional)', due_on: '2026-12-18', due_time: '16:00', notes: 'Sam, translate the manual by Dec 18 at 4 pm' })).data.id;
+  assert.equal((await boss.req('POST', P('/tasks'), { assignee_id: samId, title: 'x', due_on: '2026-12-18', due_time: '25:00' })).status, 400);
+  let t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal(t.due_time, '16:00');
+  assert.equal((await sam.req('POST', P(`/tasks/${id}/link`), {})).status, 403, 'only managers make links');
+  const link = (await boss.req('POST', P(`/tasks/${id}/link`), {})).data.link;
+  const path = new URL(link).pathname;
+  const page = await fetch(ctx.base + path);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /Translate the manual/);
+  assert.match(html, /at 16:00/);
+  assert.match(html, /Partly done/);
+  assert.equal((await post(path, { outcome: 'partial', text: '' })).status, 400, 'a partial answer needs a reason');
+  const voice = Buffer.from('fake-voice-bytes (fictional)').toString('base64');
+  assert.equal((await post(path, { outcome: 'partial', text: 'Half is done; chapter 3 needs the original files.', audio: voice, audio_mime: 'audio/webm;codecs=opus' })).status, 303);
+  t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal(t.status, 'in_progress');
+  assert.ok(t.history.some((e) => e.kind === 'partial' && e.user === 'Sam'));
+  assert.equal(t.files[0].mime, 'audio/webm');
+  const home = (await boss.req('GET', P('/home'))).data;
+  assert.ok(home.approvals.some((a) => a.link.endsWith(id) && /partly done/.test(a.meta)), 'the manager is told on Home');
+  assert.equal((await post(path, { outcome: 'done', text: 'All done.' })).status, 303);
+  t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal(t.status, 'awaiting_approval');
+  assert.equal((await boss.req('GET', P(`/tasks/${id}/link`))).data.viewed_at != null, true);
+  // Closed tasks no longer take answers; a new link replaces the old one.
+  await boss.req('POST', P(`/tasks/${id}/action`), { action: 'approve', version: t.version });
+  assert.equal((await post(path, { outcome: 'comment', text: 'hi' })).status, 400);
+  assert.equal((await fetch(ctx.base + '/t/' + 'y'.repeat(30))).status, 404);
+});

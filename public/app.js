@@ -476,77 +476,33 @@
 
   // Reads "Ali: prepare the Harbour proposal by Friday, project Spring sale" into fields. Nothing is guessed:
   // a person is only filled if their name is in the text, a deadline only if a date is.
-  function parseAssign(text, members) {
-    let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
-    const out = {};
-    const people = members.filter((m) => m.role !== 'viewer').flatMap((m) => [[m.name, m], [m.name.split(' ')[0], m]]).sort((a, b) => b[0].length - a[0].length);
-    for (const [n, m] of people) {
-      const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
-      if (re.test(rest)) { out.assignee_id = m.id; rest = rest.replace(re, '$1'); break; }
-    }
-    const d = new Date();
-    const iso = (x) => x.toLocaleDateString('en-CA');
-    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const take = (re, fn) => { const m = rest.match(re); if (m && !out.due_on) { const v = fn(m); if (v) { out.due_on = v; rest = rest.replace(m[0], ' '); } } };
-    take(/\b(?:by|before|due|until)?\s*(\d{4}-\d{2}-\d{2})\b/i, (m) => m[1]);
-    take(/\b(?:by|before|due|until|on)?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b/i, (m) => {
-      const s2 = m[1].replace(/(\d)(st|nd|rd|th)/i, '$1');
-      const withYear = /\d{4}/.test(s2) ? s2 : `${s2} ${d.getFullYear()}`;
-      const t = new Date(`${withYear} 12:00`);
-      if (Number.isNaN(+t)) return null;
-      if (!/\d{4}/.test(s2) && iso(t) < iso(d)) t.setFullYear(t.getFullYear() + 1);
-      return iso(t);
-    });
-    take(/\b(?:by|before|due|until)?\s*(today|tomorrow)\b|(امروز|فردا)/i, (m) => { const x = new Date(d); if (/tomorrow|فردا/i.test(m[0])) x.setDate(x.getDate() + 1); return iso(x); });
-    take(new RegExp(`\\b(?:by|before|due|until|on|next)?\\s*(${days.join('|')})\\b`, 'i'), (m) => { const x = new Date(d); const want = days.indexOf(m[1].toLowerCase()); do x.setDate(x.getDate() + 1); while (x.getDay() !== want); return iso(x); });
-    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
-    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
-    out.title = rest.replace(/^[\s,:;،-]*(?:please\s+)?(?:ask|tell|assign(?:\s+to)?|لطفاً|لطفا)?[\s,:;،-]*/i, '').replace(/\s+(?:to|by|for)\s*$/i, '').replace(/[\s,;،]+$/, '').replace(/\s{2,}/g, ' ').trim();
-    if (out.title) out.title = out.title[0].toUpperCase() + out.title.slice(1);
-    return out;
-  }
-
+  // Quick Assign: one sentence, typed or spoken, fills the form (shared/assign.js).
   async function teamAssign({ company, main }) {
     if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can assign tasks.')); return; }
     const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
-    const brief = takeBrief();
-    const ta = h('textarea', { id: 'qa', value: brief ?? '', placeholder: 'e.g. Sara: call Harbour Home about the window measurements by Friday, project Spring install' });
-    const person = h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), members.map((m) => h('option', { value: m.id }, `${m.name} (${m.role})`)));
-    const title = h('input', { id: 'qt' });
-    const due = h('input', { id: 'qd', type: 'date' });
-    const project = h('input', { id: 'qj', placeholder: 'optional' });
-    const notes = h('textarea', { id: 'qn' });
-    const wrap = (el, l, req) => h('div', { class: 'fieldwrap' }, h('label', { for: el.id }, l + (req ? ' *' : '')), el);
-    const wPerson = wrap(person, 'Person', true), wTitle = wrap(title, 'Task', true), wDue = wrap(due, 'Deadline', true);
-    const mark = () => { wPerson.classList.toggle('missing', !person.value); wTitle.classList.toggle('missing', !title.value.trim()); wDue.classList.toggle('missing', !due.value); };
-    const fill = h('button', {}, 'Fill the form from my text');
-    fill.addEventListener('click', () => {
-      const p = parseAssign(ta.value, members);
-      if (p.assignee_id) person.value = p.assignee_id;
-      if (p.title) title.value = p.title;
-      if (p.due_on) due.value = p.due_on;
-      if (p.project) project.value = p.project;
-      mark();
-    });
-    const out = h('div');
-    const save = h('button', { class: 'primary' }, 'Assign task');
-    save.addEventListener('click', busy(save, async () => {
-      mark();
-      if (!due.value && !confirm('No deadline set. Assign without a deadline?')) return;
-      try {
-        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { assignee_id: person.value, title: title.value, due_on: due.value, project: project.value, notes: notes.value } });
+    const f = window.SocialDeskAssign.form({ people: members, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
+      onSave: async (v) => {
+        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
         go(company.id, 'team', 'task', r.id);
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
-    [person, title, due].forEach((el) => el.addEventListener('input', mark));
+      } });
     add(main, h('h1', {}, 'Quick Assign'),
-      h('p', { class: 'sub-title' }, 'Type or dictate who should do what, and by when. Check the form, then assign. Nothing is sent to anyone: the person sees it when they sign in.'),
-      members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null,
-      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Your instruction — type or speak'), ta, voice(ta, 'Speak'), h('div', { class: 'row' }, fill)),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, wPerson, wDue, h('div', { class: 'full' }, wTitle), wrap(project, 'Project'), h('div', {}),
-        h('div', { class: 'full' }, wrap(notes, 'Notes for the person'))), out, h('div', { class: 'row' }, save)));
-    if (brief) fill.click();
-    ta.focus();
+      h('p', { class: 'sub-title' }, 'Say or type it in one sentence, in English or Dari. After assigning, copy the task link and send it to the person in any app.'),
+      members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null, f);
+    document.getElementById('qa')?.focus();
+  }
+
+  async function taskLinkCard(company, t, base) {
+    const holder = h('div');
+    const info = await api(`${base}/link`);
+    const draw = (link) => {
+      const make = h('button', { class: 'primary' }, info.live && !link ? 'Make a new link' : 'Create task link');
+      make.addEventListener('click', busy(make, async () => { const r = await api(`${base}/link`, { method: 'POST', body: { renew: info.live && !link } }); draw(r.link); }));
+      holder.replaceChildren(window.SocialDeskAssign.linkCard({ title: `Send to ${t.assignee.name}`, link,
+        hint: `${t.assignee.name} opens it on a phone or computer, without signing in, and answers: done, partly done or could not do it, with a comment or a voice message. You see it here and on Home.${info.viewed_at ? ` Opened on ${new Date(info.viewed_at).toLocaleString('en-CA')}` : ''}`,
+        noLink: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A link was made earlier. For safety it is shown only when it is made: make a new link to copy it (the old one stops working).' : `Make a link to send to ${t.assignee.name} in WhatsApp, Messenger, email or any app.`), make) }));
+    };
+    draw(info.link);
+    return holder;
   }
 
   async function teamTask({ company, main, r }) {
@@ -587,13 +543,16 @@
     }));
     add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/team` }, '← All tasks')),
       h('h1', {}, t.title, ' ', ...taskBadges(t)),
-      h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      manage && !['completed', 'cancelled'].includes(t.status) ? await taskLinkCard(company, t, base) : null,
       t.notes ? h('div', { class: 'card' }, t.notes) : null,
       out, h('div', { class: 'row' }, actions),
       company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message — type or speak'), msg, voice(msg, 'Speak'), h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
         h('p', { class: 'hint' }, 'Files: PDF, image, text or a voice recording you made (up to 10 MB). Recording inside the app is not offered yet; use your phone\'s recorder and attach the file.')) : null,
-      t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`)))) : null,
-      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'), h('td', {}, e.kind), h('td', {}, e.text)))))));
+      t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`,
+        f.mime.startsWith('audio/') ? h('div', {}, h('audio', { controls: true, preload: 'none', src: `${base}/files/${f.id}` })) : null)))) : null,
+      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'),
+        h('td', {}, h('span', { class: `badge ${['partial', 'failed'].includes(e.kind) ? 'overdue' : e.kind === 'submit' ? 'issued' : ''}` }, window.SocialDeskAssign.OUTCOME[e.kind] ?? e.kind)), h('td', {}, e.text)))))));
   }
 
   async function teamReport({ company, main }) {

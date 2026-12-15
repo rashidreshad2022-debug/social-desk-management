@@ -34,3 +34,9 @@ a.btn.primary { background: #4F46E5; border-color: #4F46E5; color: #fff; }
 button.reject { color: #B91C1C; border-color: #FCA5A5; }
 .sig { font-family: "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive; font-size: 28px; margin: 6px 0 2px; color: #1E1B2E; }
 .small { font-size: 12px; margin-top: 10px; }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.choice { display: flex; align-items: center; gap: 8px; border: 1px solid #D9DCE8; border-radius: 10px; padding: 12px; margin: 0; font-size: 15px; color: #1E1B2E; cursor: pointer; }
+.choice input { width: auto; }
+.voicebox { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.voicebox audio { vertical-align: middle; max-width: 100%; }
+.hist { padding-left: 18px; } .hist li { margin-bottom: 8px; }

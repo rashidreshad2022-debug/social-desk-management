@@ -1,0 +1,205 @@
+'use strict';
+// Social Desk Management — Quick Assign, shared by both editions (copied into public/ and the Claude app
+// by build.mjs). The manager types or speaks one sentence, in English or Dari/Persian; the form fills itself
+// as they talk: person, task, project, deadline day and time. Anything it cannot tell stays red to fill in.
+(() => {
+  // ---------- understanding the sentence ----------
+  const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+  const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+  const norm = (s) => String(s ?? '').replace(/[۰-۹]/g, (d) => FA_DIGITS.indexOf(d)).replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d))
+    .replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/‌/g, ' ');
+  const MONTHS = [
+    ['january', 'jan', 'جنوری', 'ژانویه', 'جنوری'], ['february', 'feb', 'فبروری', 'فوریه'], ['march', 'mar', 'مارچ', 'مارس'], ['april', 'apr', 'اپریل', 'آوریل', 'اپریل'],
+    ['may', 'می', 'مه'], ['june', 'jun', 'جون', 'ژوئن'], ['july', 'jul', 'جولای', 'ژوئیه'], ['august', 'aug', 'اگست', 'آگوست', 'اوت'],
+    ['september', 'sep', 'sept', 'سپتمبر', 'سپتامبر'], ['october', 'oct', 'اکتوبر', 'اکتبر'], ['november', 'nov', 'نومبر', 'نوامبر'], ['december', 'dec', 'دسامبر', 'دسمبر'],
+  ];
+  const MONTH_RE = MONTHS.flat().sort((a, b) => b.length - a.length).join('|');
+  const monthIndex = (w) => MONTHS.findIndex((m) => m.includes(w.toLowerCase()));
+  const DAYS = [['sunday', 'یکشنبه', 'یک شنبه'], ['monday', 'دوشنبه', 'دو شنبه'], ['tuesday', 'سه شنبه', 'سهشنبه'], ['wednesday', 'چهارشنبه', 'چهار شنبه'],
+    ['thursday', 'پنجشنبه', 'پنج شنبه'], ['friday', 'جمعه'], ['saturday', 'شنبه']];
+  const DAY_RE = DAYS.flat().sort((a, b) => b.length - a.length).join('|');
+  const LEAD = '(?:by|before|until|till|due|on|deadline|by the|تا|تا روز|تا تاریخ|دیدلاین|ددلاین|مهلت|موعد|روز)';
+  const iso = (d) => d.toLocaleDateString('en-CA');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // A rough sound-shape of a name, so "فرشید" finds Farshid and "سارا" finds Sara.
+  const FA_SOUND = { ب: 'b', پ: 'p', ت: 't', ط: 't', ث: 's', س: 's', ص: 's', ج: 'j', چ: 'C', خ: 'X', د: 'd', ذ: 'z', ز: 'z', ض: 'z', ظ: 'z', ر: 'r', ژ: 'J', ش: 'S',
+    غ: 'G', ق: 'G', ف: 'f', ک: 'k', گ: 'g', ل: 'l', م: 'm', ن: 'n' };
+  function sound(word) {
+    const w = norm(word).toLowerCase();
+    if (/[؀-ۿ]/.test(w)) return [...w].map((c) => FA_SOUND[c] ?? '').join('');
+    return w.replace(/sh/g, 'S').replace(/kh/g, 'X').replace(/ch/g, 'C').replace(/gh|q/g, 'G').replace(/zh/g, 'J').replace(/ph/g, 'f').replace(/w/g, 'v').replace(/c/g, 'k')
+      .replace(/[aeiouyh'’\-\s]/g, '').replace(/(.)\1+/g, '$1');
+  }
+  const sameName = (a, b) => { if (a.toLowerCase() === b.toLowerCase()) return true; const x = sound(a), y = sound(b); return x.length >= 2 && x === y; };
+
+  // people: [{ id, name }]. Returns { assignee, title, project, due (YYYY-MM-DD), time (HH:MM) }.
+  function parse(text, people = [], now = new Date()) {
+    let rest = ` ${norm(text).replace(/\s+/g, ' ')} `;
+    const out = {};
+    const cut = (re, fn) => { const m = rest.match(re); if (!m) return false; const v = fn(m); if (v === false || v == null) return false; rest = rest.replace(m[0], ' '); return v; };
+
+    // Person: a full name, or a first name, written in either script.
+    const words = rest.trim().split(/[\s,:;،.!?]+/).filter(Boolean);
+    let best = null;
+    for (const p of people) {
+      const parts = String(p.name ?? '').trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) continue;
+      for (let i = 0; i < words.length; i++) {
+        if (!sameName(words[i], parts[0])) continue;
+        const both = parts[1] && words[i + 1] && sameName(words[i + 1], parts[1]);
+        const len = both ? 2 : 1;
+        if (!best || len > best.len) best = { p, i, len };
+      }
+    }
+    if (best) {
+      out.assignee = best.p.id;
+      const used = words.slice(best.i, best.i + best.len).map(esc).join('[\\s,:;،]+');
+      rest = rest.replace(new RegExp(`(?:\\b(?:to|for|ask|tell)\\s+|(?:به|برای|از)\\s+)?${used}(?:\\s*(?::|،|,|بگو|بگوید|بگویید))?`, 'i'), ' ');
+    }
+
+    // Project.
+    cut(new RegExp(`(?:\\bproject|پروژه|پراجکت|پروجکت)\\s*:?\\s*([^,;.،\\n]+?)(?=\\s*(?:$|[,;.،\\n]|\\s${LEAD}\\s|\\s(?:at|ساعت)\\s))`, 'i'), (m) => { out.project = m[1].trim(); return true; });
+
+    // Time: "4 pm", "16:30", "ساعت 4 بعد از ظهر", "at 9 in the morning".
+    const AM = '(?:am|a\\.m\\.|in the morning|صبح|قبل از ظهر|قبل ازظهر)';
+    const PM = '(?:pm|p\\.m\\.|in the afternoon|in the evening|بعد از ظهر|بعدازظهر|بعد ازظهر|عصر|شب|غروب)';
+    cut(new RegExp(`(?:\\b(?:at|by)\\s+|ساعت\\s*|(?:تا\\s+)?ساعت\\s*)?(\\d{1,2})(?:[:.](\\d{2}))?\\s*(${AM}|${PM})`, 'i'), (m) => setTime(m[1], m[2], m[3]))
+      || cut(/(?:\bat\s+|ساعت\s*)(\d{1,2})(?:[:.](\d{2}))?\b/i, (m) => setTime(m[1], m[2], ''))
+      || cut(/\b(\d{1,2}):(\d{2})\b/, (m) => setTime(m[1], m[2], ''))
+      || cut(/\b(noon|midday)\b|(?:ساعت\s*)?(?<![\w])ظهر(?!\S)/i, () => { out.time = '12:00'; return true; });
+    function setTime(hh, mm, mark) {
+      let h = Number(hh); const min = Number(mm ?? 0);
+      if (h > 23 || min > 59) return false;
+      const pm = mark && new RegExp(PM, 'i').test(mark);
+      const am = mark && new RegExp(AM, 'i').test(mark);
+      if (pm && h < 12) h += 12;
+      if (am && h === 12) h = 0;
+      if (!mark && h >= 1 && h <= 7) h += 12; // "at 4" during a working day means 4 pm
+      out.time = `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+      return true;
+    }
+
+    // Day.
+    const at = (y, mIdx, d) => { const x = new Date(y, mIdx, d, 12); return x.getMonth() === mIdx ? x : null; };
+    const future = (mIdx, d, y) => { if (y) return at(y, mIdx, d); let x = at(now.getFullYear(), mIdx, d); if (x && iso(x) < iso(now)) x = at(now.getFullYear() + 1, mIdx, d); return x; };
+    const setDay = (x) => { if (!x) return false; out.due = iso(x); return true; };
+    cut(new RegExp(`(?:\\s${LEAD})*\\s*(\\d{4})-(\\d{2})-(\\d{2})`, 'i'), (m) => setDay(at(+m[1], +m[2] - 1, +m[3])))
+      || cut(new RegExp(`(?:\\s${LEAD})*\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${MONTH_RE})(?:\\s*,?\\s*(\\d{4}))?`, 'i'), (m) => setDay(future(monthIndex(m[2]), +m[1], m[3] && +m[3])))
+      || cut(new RegExp(`(?:\\s${LEAD})*\\s*(${MONTH_RE})\\.?\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?`, 'i'), (m) => setDay(future(monthIndex(m[1]), +m[2], m[3] && +m[3])))
+      || cut(new RegExp(`(?:\\s${LEAD})*\\s*(day after tomorrow|پس ?فردا|tomorrow|فردا|today|tonight|امروز|امشب)`, 'i'), (m) => {
+        const x = new Date(now); const w = m[1].toLowerCase();
+        if (/day after|پس/.test(w)) x.setDate(x.getDate() + 2); else if (/tomorrow|فردا/.test(w)) x.setDate(x.getDate() + 1);
+        if (/tonight|امشب/.test(w) && !out.time) out.time = '20:00';
+        return setDay(x);
+      })
+      || cut(new RegExp(`(?:\\s${LEAD})*\\s*(?:in\\s+)?(\\d{1,2})\\s*(?:days?|روز)(?:\\s*(?:later|from now|بعد|دیگر|دیگه))?`, 'i'), (m) => { const x = new Date(now); x.setDate(x.getDate() + +m[1]); return setDay(x); })
+      || cut(new RegExp(`(?:\\s${LEAD})*\\s*(?:next\\s+|this\\s+)?(${DAY_RE})(?:\\s*(?:آینده|بعد))?`, 'i'), (m) => {
+        const want = DAYS.findIndex((d) => d.includes(m[1].toLowerCase()));
+        const x = new Date(now); do x.setDate(x.getDate() + 1); while (x.getDay() !== want);
+        return setDay(x);
+      });
+    if (out.time && !out.due) out.due = iso(now);
+
+    // What is left is the task, without the small words around it.
+    let title = rest.replace(new RegExp(`\\s${LEAD}\\s*$`, 'i'), ' ').replace(/\s(?:at|ساعت)\s*$/i, ' ');
+    for (let i = 0; i < 4; i++) title = title.replace(/^[\s,:;،.!-]*(?:please|kindly|ask|tell|assign(?:\s+to)?|to|لطفاً|لطفا|اینه|این|اینو|یه|یک|بگو|بگو که|که)(?=\s)/i, ' ');
+    title = title.replace(/[\s,:;،.-]+$/g, '').replace(/^[\s,:;،.-]+/g, '').replace(/\s{2,}/g, ' ').trim();
+    if (title) out.title = /^[a-z]/.test(title) ? title[0].toUpperCase() + title.slice(1) : title;
+    return out;
+  }
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'class') el.className = v;
+      else if (k === 'value') el.value = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(3)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+    return el;
+  }
+
+  // ---------- the Quick Assign form ----------
+  // opts: { people:[{id,name,role}], brief, voice(field), onSave({assignee, title, project, due, time, notes}) -> Promise }
+  function form(opts) {
+    const people = opts.people ?? [];
+    const ta = h('textarea', { id: 'qa', value: opts.brief ?? '', placeholder: 'e.g. Sara: translate the computer manual, project Atlas, by December 18 at 4 pm\nیا: فرشید، ترجمهٔ راهنمای کامپیوتر، پروژه اطلس، تا ۱۸ دسامبر ساعت ۴ بعد از ظهر' });
+    const F = {
+      person: h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), people.map((p) => h('option', { value: p.id }, `${p.name}${p.role ? ` (${p.role})` : ''}`))),
+      title: h('input', { id: 'qt' }),
+      due: h('input', { id: 'qd', type: 'date' }),
+      time: h('input', { id: 'qh', type: 'time' }),
+      project: h('input', { id: 'qj', placeholder: 'optional' }),
+      notes: h('textarea', { id: 'qn', placeholder: 'Your full instruction is kept here for the person' }),
+    };
+    const touched = new Set();
+    Object.entries(F).forEach(([k, el]) => el.addEventListener('input', () => touched.add(k)));
+    F.person.addEventListener('change', () => touched.add('person'));
+    const box = (k, label, req, full) => h('div', { class: `inv-field${full ? ' full' : ''}` }, h('label', { for: F[k].id }, label + (req ? ' *' : '')), F[k], req ? h('span', { class: 'inv-req' }, 'Required') : null);
+    const banner = h('div', { class: 'inv-banner', role: 'alert', hidden: true });
+    const heard = h('p', { class: 'inv-hint', role: 'status' });
+    const out = h('div');
+    function check() {
+      const miss = [];
+      const flag = (k, bad, what) => { F[k].closest('.inv-field').classList.toggle('missing', bad); if (bad) miss.push(what); };
+      flag('person', !F.person.value, 'person');
+      flag('title', !F.title.value.trim(), 'task');
+      flag('due', !F.due.value, 'deadline day');
+      banner.hidden = !miss.length;
+      banner.textContent = miss.length ? `Not ready yet — fill the red fields: ${miss.join(', ')}.` : '';
+      return miss;
+    }
+    // Fill the form from the sentence, live, without overwriting anything the manager changed by hand.
+    function fill() {
+      const p = parse(ta.value, people);
+      const set = (k, v) => { if (v != null && !touched.has(k)) F[k].value = v; };
+      set('person', p.assignee ?? '');
+      set('title', p.title ?? '');
+      set('due', p.due ?? '');
+      set('time', p.time ?? '');
+      set('project', p.project ?? '');
+      set('notes', ta.value.trim());
+      const who = people.find((x) => x.id === p.assignee)?.name;
+      heard.textContent = ta.value.trim() ? `Understood: ${[who && `person ${who}`, p.title && `task "${p.title}"`, p.project && `project ${p.project}`, p.due && `deadline ${p.due}${p.time ? ` ${p.time}` : ''}`].filter(Boolean).join(' · ') || 'nothing yet — keep going or fill the form'}` : '';
+      check();
+    }
+    let timer;
+    ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(fill, 150); });
+    const save = h('button', { type: 'button', class: 'primary' }, 'Assign task');
+    save.addEventListener('click', async () => {
+      if (check().length) { banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      save.disabled = true;
+      try { await opts.onSave({ assignee: F.person.value, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
+      catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, `Not assigned yet: ${e.message}`)); }
+      finally { save.disabled = false; }
+    });
+    const root = h('div', {},
+      h('div', { class: 'card command' }, h('label', { for: 'qa' }, 'Say or type who should do what, and by when — the form fills itself'), ta, opts.voice ? opts.voice(ta) : null, heard),
+      h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('person', 'Person', true), box('due', 'Deadline day', true), box('time', 'Time'), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
+        banner, out, h('div', { class: 'row' }, save)));
+    root.addEventListener('change', check);
+    root.addEventListener('input', check);
+    if (ta.value) fill(); else check();
+    return root;
+  }
+
+  // ---------- one link, one Copy button ----------
+  function linkCard({ title = 'Send to the person', link, hint, noLink, onCopied }) {
+    const note = h('span', { class: 'inv-hint', role: 'status' });
+    if (!link) return h('div', { class: 'card inv-send' }, h('h2', {}, title), noLink ?? null);
+    const btn = h('button', { type: 'button', class: 'primary' }, 'Copy task link');
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(link); note.textContent = 'Copied. Paste it in WhatsApp, Messenger, email or any app.'; onCopied?.(); }
+      catch { note.textContent = 'Copy was blocked: select the link and copy it.'; }
+    });
+    return h('div', { class: 'card inv-send' }, h('h2', {}, title), h('input', { id: 'task_link', value: link, readonly: true, 'aria-label': 'Task link', onfocus: (e) => e.target.select() }),
+      h('div', { class: 'row' }, btn, note), hint ? h('p', { class: 'inv-hint' }, hint) : null);
+  }
+
+  const OUTCOME = { assigned: 'Assigned', start: 'Started', submit: 'Done — sent for approval', partial: 'Partly done', failed: 'Could not do it', reply: 'Comment', message: 'Comment',
+    file: 'File', voice: 'Voice message', approve: 'Approved', return: 'Returned with changes', cancel: 'Cancelled', reopen: 'Reopened', edited: 'Changed' };
+  window.SocialDeskAssign = { parse, sound, form, linkCard, OUTCOME };
+})();

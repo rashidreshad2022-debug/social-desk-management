@@ -197,7 +197,7 @@
     const focused = document.activeElement;
     // Never rebuild under someone who is typing; refresh when they leave the field or change view.
     // On a form (new/edit/chat/assign/plan), updates to other records never wipe what is typed: it redraws when you leave the page.
-    if (hash === lastHash && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(hash) && document.querySelector('#main input, #main textarea')) { pendingRender = false; return; }
+    if (hash === lastHash && formTouched && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(hash)) { pendingRender = false; return; }
     if (hash === lastHash && focused && ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) && document.getElementById('main')?.contains(focused)) { pendingRender = true; return; }
     pendingRender = false;
     lastHash = hash;
@@ -233,8 +233,11 @@
     if (slow.length) main.prepend(notice('warn', 'Some records could not be reached yet. What you see may be out of date.'));
   }
   let pendingRender = false;
-  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !/(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(location.hash.slice(1)) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
-  window.addEventListener('hashchange', () => { lastHash = null; render(); });
+  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !(formTouched && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(location.hash.slice(1))) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
+  // Once someone types in a form, updates to other records no longer redraw it (they would wipe the typing).
+  let formTouched = false;
+  document.addEventListener('input', (e) => { if (document.getElementById('main')?.contains(e.target)) formTouched = true; }, true);
+  window.addEventListener('hashchange', () => { lastHash = null; formTouched = false; render(); });
   const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
 
   // ---------- Home: the shared Home design (home.js), fed live from this workspace's records ----------
@@ -265,6 +268,9 @@
     const approvals = manager() ? [
       ...S.drafts.filter((d) => d.status === 'ready_for_review' && DRAFT_MOD[d.module]).map((d) => ({ title: d.title, meta: `${MOD[d.module].name} · ready for review since ${ago(d.updated)}`, link: `#${MOD[d.module].route}-item--${d.id}`, at: d.updated })),
       ...S.tasks.filter((t) => t.status === 'awaiting_approval').map((t) => ({ title: t.title, meta: `Team Work Center · sent by ${t.assignee_name || nameOf(t.assignee)} · ${ago(t.updated)}`, link: `#team-item--${t.id}`, at: t.updated })),
+      ...S.tasks.filter((t) => !['completed', 'cancelled', 'awaiting_approval'].includes(t.status)).map((t) => ({ t, e: [...(t.history ?? [])].reverse().find((x) => !['file', 'voice', 'message'].includes(x.kind)) }))
+        .filter(({ e }) => e && ['partial', 'failed'].includes(e.kind))
+        .map(({ t, e }) => ({ title: t.title, meta: `Team Work Center · ${t.assignee_name || nameOf(t.assignee)}: ${e.kind === 'partial' ? 'partly done' : 'could not do it'}${e.text ? ` — ${e.text.slice(0, 80)}` : ''} · ${ago(e.at)}`, link: `#team-item--${t.id}`, at: e.at })),
       ...S.docs.filter((d) => d.status === 'draft').map((d) => ({ title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} draft · ${d.client?.name ?? ''}`, meta: `Quotes & Invoices · not issued yet · ${ago(d.updated)}`, link: `#billing-item--${d.id}`, at: d.updated })),
     ].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')) : [];
     return {
@@ -599,52 +605,23 @@
     if (!list.find((p) => p.id === S.me) && S.me) list.unshift({ id: S.me, name: S.profiles[S.me]?.name || 'Me', role: S.role });
     return list;
   }
-  function parseAssign(text, members) {
-    let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
-    const out = {};
-    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
-    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
-    for (const [n, m] of members.flatMap((p) => [[p.name, p], [p.name.split(' ')[0], p]]).filter(([n]) => n && n.length > 1).sort((a, b) => b[0].length - a[0].length)) {
-      const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
-      if (re.test(rest)) { out.assignee = m.id; rest = rest.replace(re, '$1'); break; }
-    }
-    const iso = (x) => x.toLocaleDateString('en-CA');
-    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const take = (re, fn) => { const m = rest.match(re); if (m && !out.due) { const v = fn(m); if (v) { out.due = v; rest = rest.replace(m[0], ' '); } } };
-    take(/\b(?:by|before|due|until)?\s*(\d{4}-\d{2}-\d{2})\b/i, (m) => m[1]);
-    take(/\b(?:by|before|due|until|on)?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b/i, (m) => { const s2 = m[1].replace(/(\d)(st|nd|rd|th)/i, '$1'); const t = new Date(`${/\d{4}/.test(s2) ? s2 : `${s2} ${new Date().getFullYear()}`} 12:00`); return Number.isNaN(+t) ? null : iso(t); });
-    take(/\b(?:by|before|due|until)?\s*(today|tomorrow)\b|(امروز|فردا)/i, (m) => { const x = new Date(); if (/tomorrow|فردا/i.test(m[0])) x.setDate(x.getDate() + 1); return iso(x); });
-    take(new RegExp(`\\b(?:by|before|due|until|on|next)?\\s*(${days.join('|')})\\b`, 'i'), (m) => { const x = new Date(); const w = days.indexOf(m[1].toLowerCase()); do x.setDate(x.getDate() + 1); while (x.getDay() !== w); return iso(x); });
-    out.title = rest.replace(/^[\s,:;،-]*(?:please\s+)?(?:ask|tell|assign(?:\s+to)?)?[\s,:;،-]*/i, '').replace(/[\s,;،]+$/, '').replace(/\s{2,}/g, ' ').trim();
-    if (out.title) out.title = out.title[0].toUpperCase() + out.title.slice(1);
-    return out;
-  }
+  // Quick Assign: one sentence, typed or spoken, fills the form (shared/assign.js).
+  const AS = window.SocialDeskAssign;
   function teamAssign(main) {
     if (!manager()) { add(main, notice('info', 'Only managers assign tasks.')); return; }
     const ps = people();
-    const ta = h('textarea', { id: 'qa', value: takeBrief() ?? '', placeholder: 'e.g. Sara: call Harbour Home about measurements by Friday' });
-    const person = h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), ps.map((p) => h('option', { value: p.id }, `${p.name} (${p.role})`)));
-    const title = h('input', { id: 'qt' });
-    const due = h('input', { id: 'qd', type: 'date' });
-    const notes = h('textarea', { id: 'qn' });
-    const project = h('input', { id: 'qj', placeholder: 'optional' });
-    const out = h('div');
-    const fill = () => { const p = parseAssign(ta.value, ps); if (p.assignee) person.value = p.assignee; if (p.title) title.value = p.title; if (p.due) due.value = p.due; if (p.project) project.value = p.project; };
-    const saveBtn = h('button', { class: 'primary' }, 'Assign task');
-    saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      if (!person.value || !title.value.trim()) { out.replaceChildren(notice('error', 'Choose the person and write the task.')); return; }
-      const p = ps.find((x) => x.id === person.value);
-      const ref = S.db.collection('tasks').doc();
-      await ref.set({ title: title.value.trim(), notes: notes.value.trim(), project: project.value.trim() || null, assignee: p.id, assignee_name: p.name, due: due.value || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
-        history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `to ${p.name}${due.value ? `, due ${due.value}` : ''}` }] });
-      await log('task.create', ref.id);
-      go(`team-item--${ref.id}`);
-    }));
-    add(main, h('h1', {}, 'Quick Assign'), h('p', { class: 'sub-title' }, 'Type or speak who should do what and by when. Check the form, then assign.'),
-      ps.length < 2 ? notice('info', 'To assign to staff, they need access to this workspace (Settings → People). You can assign to yourself now.') : null,
-      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Instruction'), ta, voice(ta), h('div', { class: 'row' }, h('button', { onclick: fill }, 'Fill the form'))),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'qp' }, 'Person *'), person), h('div', {}, h('label', { for: 'qd' }, 'Deadline'), due), h('div', { class: 'full' }, h('label', { for: 'qt' }, 'Task *'), title), h('div', {}, h('label', { for: 'qj' }, 'Project'), project), h('div', {}), h('div', { class: 'full' }, h('label', { for: 'qn' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
-    if (ta.value) fill();
+    const f = AS.form({ people: ps, brief: takeBrief(), voice,
+      onSave: async (v) => {
+        const p = ps.find((x) => x.id === v.assignee);
+        const ref = S.db.collection('tasks').doc();
+        const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
+        await ref.set({ title: v.title, notes: v.notes, project: v.project || null, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
+          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `to ${p.name}${v.due ? `, due ${when}` : ''}` }] });
+        await log('task.create', ref.id);
+        go(`team-item--${ref.id}`);
+      } });
+    add(main, h('h1', {}, 'Quick Assign'), h('p', { class: 'sub-title' }, 'Say or type it in one sentence, in English or Dari. After assigning, copy the task link and send it to the person in any app.'),
+      ps.length < 2 ? notice('info', 'To assign to staff, they need access to this workspace (Settings → People). You can assign to yourself now.') : null, f);
   }
   function taskEdit(main, t) {
     if (!manager()) { add(main, notice('info', 'Only managers edit tasks.')); return; }
@@ -688,12 +665,12 @@
     if (!t || (S.role === 'staff' && t.assignee !== S.me)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
     if (location.hash.endsWith('--edit')) return taskEdit(main, t);
     const files = filesOf(t.id);
-    const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf' });
+    const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf,audio/*', });
     const attach = h('button', {}, 'Attach file');
     attach.addEventListener('click', busy(attach, async () => {
       const fl = file.files[0]; if (!fl) return;
       if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in a message.`); return; }
-      if (!['image/png', 'image/jpeg', 'application/pdf'].includes(fl.type)) { toast('error', 'Attach a PNG, JPEG or PDF.'); return; }
+      if (!['image/png', 'image/jpeg', 'application/pdf'].includes(fl.type) && !fl.type.startsWith('audio/')) { toast('error', 'Attach a PNG, JPEG, PDF or a voice recording.'); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
       try {
         await S.db.collection(`tasks/${t.id}/files`).add({ name: fl.name.slice(0, 120), mime: fl.type, size: fl.size, b64, by: S.me, at: nowIso() });
@@ -719,18 +696,23 @@
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
     add(main, h('a', { href: '#team' }, '← Tasks'), h('h1', {}, `${t.title} `, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
-      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)} · from ${nameOf(t.by)}${t.due ? ` · deadline ${t.due}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`), t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
+      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)} · from ${nameOf(t.by)}${t.due ? ` · deadline ${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`),
+      manager() && !['completed', 'cancelled'].includes(t.status) ? AS.linkCard({ title: `Send to ${t.assignee_name || nameOf(t.assignee)}`, link: S.settings.app_url ? `${S.settings.app_url.replace(/#.*$/, '')}#team-item--${t.id}` : null,
+        hint: 'They open it, see the task, and answer: done, partly done or could not do it, with a comment or a voice note. It works for people you shared this app with (Share → Contributor) and gave a role in Settings → People.',
+        noLink: h('p', { class: 'hint' }, 'To make task links, paste this app\'s own link once in Settings → "Link to this app" (from the Share menu: Copy link).') }) : null, t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
       h('div', { class: 'row' },
         mine && ['assigned', 'returned'].includes(t.status) ? move('Start', 'in_progress', 'start') : null,
-        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Send for approval', 'awaiting_approval', 'submit', { label: 'What did you do?' }, 'primary') : null,
+        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Done — send for approval', 'awaiting_approval', 'submit', { label: 'What did you do?' }, 'primary') : null,
+        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Partly done', 'in_progress', 'partial', { label: 'What is done, and what is left? (type or speak)', required: true }) : null,
+        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Could not do it', 'in_progress', 'failed', { label: 'Why, and what would help? (type or speak)', required: true }, 'danger') : null,
         manager() && t.status === 'awaiting_approval' ? move('Approve', 'completed', 'approve', null, 'primary') : null,
         manager() && ['awaiting_approval', 'completed'].includes(t.status) ? move('Return with changes', 'returned', 'return', { label: 'What needs to change?', required: true }) : null,
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),
       manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
-        h('label', { for: 'tf' }, `Attach a photo or PDF (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
-      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
-      h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${e.kind}${e.text ? `: ${e.text}` : ''}`))));
+        h('label', { for: 'tf' }, `Attach a photo, PDF or voice note (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
+      h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`))));
   }
   function teamReport(main) {
     if (!manager()) { add(main, notice('info', 'Only managers see the report.')); return; }
@@ -983,6 +965,7 @@
       if (!v.legal_name) { out.replaceChildren(notice('error', 'Enter the company name.')); F.legal_name.focus(); return; }
       if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) { out.replaceChildren(notice('error', 'Email: use an address like office@example.com.')); return; }
       if (v.phone && !/^[0-9+().\s-]{3,40}$/.test(v.phone)) { out.replaceChildren(notice('error', 'Phone: digits, spaces, + ( ) - only.')); return; }
+      if (v.app_url && !/^https:\/\/claude\.ai\/\S+$/.test(v.app_url)) { out.replaceChildren(notice('error', 'Link to this app: paste the https://claude.ai/… link from the Share menu.')); return; }
       await save('settings/company', { ...s, ...v, contact: [v.phone, v.email].filter(Boolean).join(' · '), updated: nowIso() }); await log('settings.update');
       out.replaceChildren(notice('ok', 'Saved.'));
     }));
@@ -1010,7 +993,7 @@
         h('div', { class: 'row profile-logo-row' }, h('div', { class: 'profile-logo' }, s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Company logo' }) : h('span', { class: 'hint' }, 'No logo')),
           admin ? h('div', {}, h('label', { for: 'p_logo' }, 'Logo (PNG, up to 150 KB)'), logo, lo) : null),
         h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
-          f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' })), out, h('div', { class: 'row' }, saveBtn)),
+          f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' }), f('app_url', 'Link to this app (Share → Copy link), used for task links', { full: true })), out, h('div', { class: 'row' }, saveBtn)),
       h('div', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'hint' }, 'Share this page with colleagues in your Claude organization (Share button, as Contributor), then give them a role here. Staff see only their own tasks in this app. People outside your Claude organization cannot use voice, Claude help or Gmail here.'),
         memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'), admin && S.user?.search ? [h('label', { for: 'pk' }, 'Add a person'), pick, hits] : null),
       h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Download every quote, invoice, payment, task, draft and setting as JSON.'),

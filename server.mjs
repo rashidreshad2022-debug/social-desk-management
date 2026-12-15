@@ -13,14 +13,15 @@ import * as ai from './lib/ai.mjs';
 import * as gmail from './lib/gmail.mjs';
 import * as home from './lib/home.mjs';
 import * as share from './lib/share.mjs';
-import { publicPage, readForm } from './lib/public-page.mjs';
+import * as tasklink from './lib/tasklink.mjs';
+import { publicPage, taskPage, readForm } from './lib/public-page.mjs';
 import { createReadStream } from 'node:fs';
 import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js',
   '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg',
-  '/home.js': 'home.js', '/home.css': 'home.css', '/invoice.js': 'invoice.js', '/share.css': 'share.css' };
+  '/home.js': 'home.js', '/home.css': 'home.css', '/invoice.js': 'invoice.js', '/assign.js': 'assign.js', '/share.css': 'share.css', '/task-reply.js': 'task-reply.js' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -65,6 +66,8 @@ async function body(req, limit) {
 export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL } = {}) {
   const db = openDb(dbFile);
   db.exec(team.TEAM_SCHEMA);
+  team.migrateTeam(db);
+  db.exec(tasklink.TASKLINK_SCHEMA);
   db.exec(website.WEBSITE_SCHEMA);
   website.migrateWebsite(db);
   db.exec(drafts.DRAFTS_SCHEMA);
@@ -105,6 +108,23 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       return res.end(await readFile(new URL(file, PUBLIC)));
     }
     if (path === '/healthz') return send(200, { ok: true });
+    // ---- Task page for the person a task is assigned to (no sign-in; the link is the key) ----
+    const tl = path.match(/^\/t\/([A-Za-z0-9_-]{20,64})$/);
+    if (tl) {
+      const page = (status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }); res.end(html); };
+      const found = tasklink.byToken(db, tl[1]);
+      if (!found || !licenceActive(found.company)) return page(404, taskPage(null));
+      if (req.method === 'POST') {
+        if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+        let problem = null;
+        try { tasklink.reply(db, found, await readForm(req, 12_000_000)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
+        if (problem) return page(400, taskPage(tasklink.byToken(db, tl[1]), problem));
+        res.writeHead(303, { Location: `/t/${tl[1]}?sent=1`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (req.method === 'GET') { tasklink.markViewed(db, found); return page(200, taskPage(tasklink.byToken(db, tl[1]), null, url.searchParams.get('sent') === '1')); }
+      throw new HttpError(404, 'Not found.');
+    }
     // ---- Customer page for a shared quote or invoice (no account; the link is the key) ----
     const pub = path.match(/^\/d\/([A-Za-z0-9_-]{20,64})(\/pdf|\/logo)?$/);
     if (pub) {
@@ -381,7 +401,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       need(WRITE);
       return send(200, team.weeklyReport(db, cid, { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
     }
-    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files)(?:\/([0-9a-f-]{36}))?)?$/);
+    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files|link)(?:\/([0-9a-f-]{36}))?)?$/);
     if (tk) {
       const [, taskId, part, fileId] = tk;
       const args = { companyId: cid, user, role: company.role, taskId };
@@ -389,6 +409,16 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (!part && req.method === 'PUT') { team.editTask(db, { ...args, input: json }); return send(200, { ok: true }); }
       if (part === 'action' && req.method === 'POST') { team.move(db, { ...args, action: json.action, text: json.text, version: json.version }); return send(200, { ok: true }); }
       if (part === 'replies' && req.method === 'POST') { team.reply(db, { ...args, text: json.text }); return send(201, { ok: true }); }
+      // Task link: the manager copies it to the person; nothing is sent from here.
+      if (part === 'link' && req.method === 'GET') {
+        need(WRITE);
+        const info = tasklink.linkInfo(db, cid, taskId);
+        return send(200, { live: info.live, viewed_at: info.viewed_at, link: info.token ? `${baseUrl ?? `http://${req.headers.host}`}/t/${info.token}` : null });
+      }
+      if (part === 'link' && req.method === 'POST') {
+        const token = tasklink.createLink(db, { companyId: cid, user, role: company.role, taskId, renew: json.renew === true });
+        return send(201, { link: `${baseUrl ?? `http://${req.headers.host}`}/t/${token}` });
+      }
       if (part === 'files' && !fileId && req.method === 'POST') { team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 }); return send(201, { ok: true }); }
       if (part === 'files' && fileId && req.method === 'GET') {
         const f = team.getFile(db, cid, user, company.role, taskId, fileId);
