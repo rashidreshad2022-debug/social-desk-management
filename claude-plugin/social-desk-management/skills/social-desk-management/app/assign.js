@@ -127,29 +127,87 @@
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', ogg: 'audio/ogg' };
   const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,image/*,audio/*';
-  // attachBox({ id, label, max }) → element; element.read() → null or { name, mime, b64, size }; element.clear()
-  function attachBox({ id = 'att', label = 'Attach a file', hint = 'a document, photo or proof of the work', max = 10 * 1024 * 1024 } = {}) {
-    const input = h('input', { type: 'file', id, accept: ACCEPT });
+  // attachBox({ id, label, hint, max, shrinkOver, onChange }) → element with three buttons: Choose file, Review, Delete.
+  // element.read() → null or { name, mime, b64, size }; element.clear(). Never required.
+  // Photos larger than shrinkOver (bytes) are made smaller (longest side 2560 px, JPEG) so they upload fast; if the browser
+  // cannot open the photo (e.g. HEIC outside Safari) the original is kept.
+  const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  async function shrinkPhoto(f, mime) {
+    if (!/^image\/(jpeg|png|webp|heic)$/.test(mime) || typeof createImageBitmap !== 'function') return null;
+    try {
+      const bmp = await createImageBitmap(f);
+      const k = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+      if (!blob || blob.size >= f.size) return null;
+      return new File([blob], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+    } catch { return null; }
+  }
+  function attachBox({ id = 'att', label = 'Attach a file', hint = 'a document, photo or proof of the work', max = 10 * 1024 * 1024, shrinkOver = 2 * 1024 * 1024, onChange } = {}) {
+    const input = h('input', { type: 'file', id, accept: ACCEPT, class: 'qa-file-input', tabindex: '-1', 'aria-hidden': 'true' });
+    const choose = h('button', { type: 'button', class: 'qa-choose' }, 'Choose file');
+    const review = h('button', { type: 'button', class: 'qa-review', hidden: true, 'aria-expanded': 'false' }, 'Review');
+    const del = h('button', { type: 'button', class: 'qa-delete', hidden: true }, 'Delete');
+    const name = h('span', { class: 'qa-file-name' });
     const state = h('span', { class: 'inv-hint', role: 'status' });
-    const box = h('div', { class: 'qa-attach' }, h('label', { for: id }, label, ' ', h('span', { class: 'inv-opt' }, '(optional)'), hint ? ` — ${hint}` : ''), input, state);
+    const view = h('div', { class: 'qa-preview', hidden: true });
+    const box = h('div', { class: 'qa-attach' }, h('label', { for: id }, label, ' ', h('span', { class: 'inv-opt' }, '(optional)'), hint ? ` — ${hint}` : ''),
+      input, h('div', { class: 'qa-file-row' }, choose, review, del, name), state, view);
     const mimeOf = (f) => f.type || EXT[(f.name.split('.').pop() || '').toLowerCase()] || '';
+    let picked = null; let url = null; let busy = null;
+    const show = () => {
+      choose.textContent = picked ? 'Choose another' : 'Choose file';
+      review.hidden = del.hidden = !picked;
+      name.textContent = picked ? `${picked.name} · ${sizeText(picked.size)}` : '';
+      if (!picked) { view.hidden = true; view.replaceChildren(); review.setAttribute('aria-expanded', 'false'); review.textContent = 'Review'; }
+    };
+    const clear = (msg = '') => {
+      picked = null; input.value = ''; if (url) URL.revokeObjectURL(url); url = null;
+      state.textContent = msg; show(); onChange?.(null);
+    };
+    choose.addEventListener('click', () => input.click());
+    del.addEventListener('click', () => clear('File removed. Nothing will be attached.'));
+    review.addEventListener('click', () => {
+      if (!picked) return;
+      if (!view.hidden) { view.hidden = true; review.textContent = 'Review'; review.setAttribute('aria-expanded', 'false'); return; }
+      url ||= URL.createObjectURL(picked.file);
+      const m = picked.mime;
+      view.replaceChildren(
+        m.startsWith('image/') ? h('img', { src: url, alt: picked.name }) :
+        m.startsWith('audio/') ? h('audio', { controls: true, src: url }) :
+        m === 'application/pdf' ? h('iframe', { src: url, title: picked.name }) :
+        m === 'text/plain' ? h('pre', {}, 'Loading…') :
+        h('p', { class: 'inv-hint' }, `${picked.name} (${sizeText(picked.size)}) — this kind of file cannot be shown here; it will be sent as it is.`),
+        h('p', { class: 'inv-hint' }, 'If this is the wrong file, press Delete or Choose another.'));
+      if (m === 'text/plain') picked.file.text().then((t) => { view.querySelector('pre').textContent = t.slice(0, 5000); });
+      view.hidden = false; review.textContent = 'Close review'; review.setAttribute('aria-expanded', 'true');
+    });
     input.addEventListener('change', () => {
       const f = input.files[0];
-      state.textContent = '';
       if (!f) return;
-      if (f.size > max) { state.textContent = `Too big: files can be up to ${Math.round(max / 1048576 * 10) / 10} MB.`; input.value = ''; return; }
-      if (!mimeOf(f)) { state.textContent = 'Use a PDF, photo, Word or Excel file, text or a recording.'; input.value = ''; return; }
-      state.textContent = `Will be sent with it: ${f.name}`;
+      busy = (async () => {
+        const mime = mimeOf(f);
+        if (!mime) { clear('Use a PDF, photo, Word or Excel file, text or a recording.'); return; }
+        if (url) URL.revokeObjectURL(url); url = null;
+        let file = f; let m = mime;
+        if (f.size > shrinkOver) { state.textContent = 'Preparing the photo…'; const small = await shrinkPhoto(f, mime); if (small) { file = small; m = 'image/jpeg'; } }
+        if (file.size > max) { clear(`Too big (${sizeText(file.size)}): files can be up to ${sizeText(max)}. Choose a smaller file, or share a link in the message.`); return; }
+        picked = { file, name: file.name, mime: m, size: file.size };
+        state.textContent = file !== f ? `Photo made smaller for sending (${sizeText(f.size)} → ${sizeText(file.size)}). Ready to send.` : 'Ready to send. Press Review to check it.';
+        show(); view.hidden = true; review.textContent = 'Review';
+        onChange?.(await readPicked());
+      })();
     });
-    box.read = () => new Promise((res, rej) => {
-      const f = input.files[0];
-      if (!f) return res(null);
-      const r = new FileReader();
-      r.onload = () => res({ name: f.name, mime: mimeOf(f), b64: String(r.result).split(',')[1], size: f.size });
-      r.onerror = () => rej(new Error('The file could not be read.'));
-      r.readAsDataURL(f);
-    });
-    box.clear = () => { input.value = ''; state.textContent = ''; };
+    const readPicked = async () => {
+      if (!picked) return null;
+      const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('The file could not be read.')); r.readAsDataURL(picked.file); });
+      return { name: picked.name, mime: picked.mime, b64, size: picked.size };
+    };
+    box.read = async () => { if (busy) await busy; return readPicked(); };
+    box.clear = () => clear();
+    show();
     return box;
   }
 

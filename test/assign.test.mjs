@@ -61,7 +61,8 @@ test('task with a deadline time; the person answers through the link with a voic
   assert.equal(t.files[0].mime, 'audio/webm');
   const home = (await boss.req('GET', P('/home'))).data;
   assert.ok(home.approvals.some((a) => a.link.endsWith(id) && /partly done/.test(a.meta)), 'the manager is told on Home');
-  assert.match(html, /Attach a file <span class="muted">\(optional\)/, 'an optional file box sits under the message');
+  assert.match(html, /<textarea id="text"[\s\S]*id="attachMount"[\s\S]*Send my answer/, 'an optional file box sits under the message, before Send');
+  assert.match(html, /<script src="\/assign.js"><\/script><script src="\/task-reply.js">/);
   const pdf = Buffer.from('%PDF-1.4 fictional proof').toString('base64');
   assert.equal((await post(path, { outcome: 'comment', text: '', doc: pdf, doc_mime: 'application/pdf', doc_name: 'proof (fictional).pdf' })).status, 303, 'a file alone is a valid comment');
   assert.equal((await post(path, { outcome: 'comment', text: 'x', doc: pdf, doc_mime: 'application/x-msdownload', doc_name: 'a.exe' })).status, 400, 'unknown file types are refused');
@@ -71,6 +72,8 @@ test('task with a deadline time; the person answers through the link with a voic
   assert.deepEqual(t.files.map((f) => f.name).sort(), ['final.pdf', 'proof _fictional_.pdf', t.files.find((f) => f.mime === 'audio/webm').name].sort());
   assert.ok(t.history.some((e) => e.kind === 'file' && e.text === 'final.pdf' && e.user === 'Sam'));
   assert.equal((await post(path, { outcome: 'done', text: 'No file this time.' })).status, 303, 'the file is never required');
+  const photo = Buffer.alloc(12 * 1024 * 1024, 7).toString('base64'); // a 12 MB photo (fictional bytes)
+  assert.equal((await post(path, { outcome: 'comment', text: 'Big photo', doc: photo, doc_mime: 'image/jpeg', doc_name: 'site.jpg' })).status, 303, 'files up to 25 MB are taken');
   assert.equal((await boss.req('GET', P(`/tasks/${id}/link`))).data.viewed_at != null, true);
   // Closed tasks no longer take answers; a new link replaces the old one.
   t = (await boss.req('GET', P(`/tasks/${id}`))).data;

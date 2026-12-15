@@ -482,7 +482,7 @@
     const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
     const all = await api(`/api/companies/${company.id}/members`);
     const meRow = all.find((m) => m.id === me.user.id) ?? { id: me.user.id, name: me.user.name, role: company.role };
-    const f = window.SocialDeskAssign.form({ people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
+    const f = window.SocialDeskAssign.form({ maxFile: 25 * 1024 * 1024, people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
       onSave: async (v) => {
         const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { sender_id: v.sender, assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
         if (v.file) await api(`/api/companies/${company.id}/tasks/${r.id}/files`, { method: 'POST', body: { name: v.file.name, mime: v.file.mime, b64: v.file.b64 } });
@@ -532,7 +532,7 @@
       const choice = h('div', { class: 'choices-app' }, window.SocialDeskAssign.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
       const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
       const o = h('div');
-      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file' });
+      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file', max: 25 * 1024 * 1024 });
       const send = h('button', { class: 'primary' }, 'Send my answer');
       send.addEventListener('click', busy(send, async () => {
         const v = choice.querySelector('input:checked')?.value;

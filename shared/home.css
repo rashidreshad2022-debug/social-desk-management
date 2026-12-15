@@ -268,3 +268,14 @@ nav.side .who button { color: var(--sd-ink2); border-color: var(--sd-line2); }
 .qa-attach label { font-weight: 600; }
 .qa-attach .inv-opt { font-weight: 400; color: var(--sd-muted, #6b7280); }
 .qa-attach input[type=file] { font: inherit; max-width: 100%; }
+/* file box: Choose file · Review · Delete */
+.qa-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.qa-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qa-file-row button { min-height: 40px; }
+.qa-delete { color: #B91C1C; border-color: #FCA5A5; }
+.qa-file-name { font-size: 14px; word-break: break-all; }
+.qa-preview { border: 1px solid var(--sd-line, #E5E7EB); border-radius: 10px; padding: 10px; background: #fff; }
+.qa-preview img { max-width: 100%; max-height: 420px; display: block; margin: 0 auto; border-radius: 6px; }
+.qa-preview iframe { width: 100%; height: 420px; border: 0; }
+.qa-preview audio { width: 100%; }
+.qa-preview pre { white-space: pre-wrap; max-height: 300px; overflow: auto; margin: 0; }

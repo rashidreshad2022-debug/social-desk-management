@@ -10,28 +10,20 @@
   const audio = document.getElementById('audio');
   const mime = document.getElementById('audioMime');
   box.hidden = false;
-  // Optional file under the message: read it here and send it with the answer.
-  const attach = document.getElementById('attachBox');
-  const doc = document.getElementById('docFile');
-  const docState = document.getElementById('docState');
-  const EXT = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', heic: 'image/heic', txt: 'text/plain',
-    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', ogg: 'audio/ogg' };
-  if (attach) {
-    attach.hidden = false;
-    const put = (id, v) => { document.getElementById(id).value = v; };
-    doc.addEventListener('change', () => {
-      const f = doc.files[0];
-      put('doc', ''); put('docMime', ''); put('docName', ''); docState.textContent = '';
-      if (!f) return;
-      if (f.size > 10 * 1024 * 1024) { docState.textContent = 'Files can be up to 10 MB.'; doc.value = ''; return; }
-      const type = f.type || EXT[(f.name.split('.').pop() || '').toLowerCase()] || '';
-      if (!type) { docState.textContent = 'Use a PDF, photo, Word or Excel file.'; doc.value = ''; return; }
-      const r = new FileReader();
-      r.onload = () => { put('doc', String(r.result).split(',')[1]); put('docMime', type); put('docName', f.name); docState.textContent = ` Ready to send: ${f.name}`; };
-      r.readAsDataURL(f);
-    });
-  }
+  // Optional file under the message: Choose file, Review, Delete (shared with the app). Sent with the answer.
+  const mount = document.getElementById('attachMount');
+  const put = (id, v) => { document.getElementById(id).value = v; };
+  const att = mount && window.SocialDeskAssign ? window.SocialDeskAssign.attachBox({ id: 'docFile', hint: 'a document, photo, recording or proof of the work', max: 25 * 1024 * 1024,
+    onChange: (f) => { put('doc', f?.b64 ?? ''); put('docMime', f?.mime ?? ''); put('docName', f?.name ?? ''); } }) : null;
+  if (att) mount.replaceWith(att);
+  let ready = false;
+  form.addEventListener('submit', async (e) => {
+    if (ready || !att) return;
+    e.preventDefault();
+    const f = await att.read().catch(() => null);
+    put('doc', f?.b64 ?? ''); put('docMime', f?.mime ?? ''); put('docName', f?.name ?? '');
+    ready = true; form.submit();
+  });
   const keep = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => { audio.value = String(r.result).split(',')[1]; mime.value = blob.type || 'audio/webm'; res(); }; r.readAsDataURL(blob); });
   const show = (blob) => { const a = document.createElement('audio'); a.controls = true; a.src = URL.createObjectURL(blob); state.replaceChildren('Ready to send · ', a); };
   file?.addEventListener('change', async () => { const f = file.files[0]; if (!f) return; if (f.size > 8 * 1024 * 1024) { state.textContent = 'Up to 8 MB, please.'; return; } await keep(f); show(f); });

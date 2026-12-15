@@ -41,4 +41,12 @@ button.reject { color: #B91C1C; border-color: #FCA5A5; }
 .voicebox audio { vertical-align: middle; max-width: 100%; }
 .hist { padding-left: 18px; } .hist li { margin-bottom: 8px; }
 
-.attach { margin: 12px 0 4px; display: grid; gap: 6px; } .attach input[type=file] { font: inherit; }
+
+/* file box: Choose file · Review · Delete (same as the app) */
+.qa-attach { display: grid; gap: 8px; margin: 14px 0 6px; } .qa-attach label { font-weight: 600; } .inv-opt { font-weight: 400; color: #6B7280; }
+.qa-file-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.qa-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .qa-delete { color: #B91C1C; border-color: #FCA5A5; }
+.qa-file-name { font-size: 14px; word-break: break-all; } .inv-hint { font-size: 13px; color: #6B7280; }
+.qa-preview { border: 1px solid #D9DCE8; border-radius: 10px; padding: 10px; background: #fff; }
+.qa-preview img { max-width: 100%; max-height: 420px; display: block; margin: 0 auto; border-radius: 6px; }
+.qa-preview iframe { width: 100%; height: 420px; border: 0; } .qa-preview audio { width: 100%; } .qa-preview pre { white-space: pre-wrap; max-height: 300px; overflow: auto; margin: 0; }

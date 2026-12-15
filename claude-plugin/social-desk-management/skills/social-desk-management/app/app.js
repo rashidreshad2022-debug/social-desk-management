@@ -617,7 +617,7 @@
       onSave: async (v) => {
         const p = ps.find((x) => x.id === v.assignee);
         const from = ps.find((x) => x.id === v.sender) ?? meP;
-        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${FILE_MAX / 1024} KB here.`); if (!FILE_OK(v.file.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.'); }
+        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${MB(FILE_MAX)} here.`); if (!FILE_OK(v.file.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.'); }
         const ref = S.db.collection('tasks').doc();
         const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
         const fileLine = v.file ? await putTaskFile(ref.id, v.file, S.me) : null;
@@ -657,14 +657,21 @@
         h('div', { class: 'full' }, h('label', { for: 'en' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
   }
   // Small files on a task (photos, PDFs), kept in this workspace's database. Large files belong in your own drive.
-  const FILE_MAX = 600 * 1024;
+  // Files are kept in parts of up to PART bytes, so photos and documents up to FILE_MAX fit.
+  const FILE_MAX = 10 * 1024 * 1024;
+  const PART = 450 * 1024;
+  const MB = (n) => `${Math.round(n / 1048576 * 10) / 10} MB`;
   const FILE_OK = (mime) => /^(image\/(png|jpeg|webp|heic)|audio\/.+|application\/pdf|text\/plain|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mime ?? '');
   // Saves one file on a task and returns its history line (the caller adds it with its own update).
   async function putTaskFile(tid, fl, by) {
-    if (fl.size > FILE_MAX) throw new Error(`Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in the message.`);
+    if (fl.size > FILE_MAX) throw new Error(`Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in the message.`);
     if (!FILE_OK(fl.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.');
     const name = fl.name.slice(0, 120);
-    await S.db.collection(`tasks/${tid}/files`).add({ name, mime: fl.mime, size: fl.size, b64: fl.b64, by, at: nowIso() });
+    const meta = S.db.collection(`tasks/${tid}/files`).doc();
+    const step = Math.ceil(PART / 3) * 4; // base64 characters per part
+    const parts = Math.max(1, Math.ceil(fl.b64.length / step));
+    for (let i = 0; i < parts; i++) await S.db.doc(`tasks/${tid}/files/${meta.id}/parts/p${String(i).padStart(3, '0')}`).set({ i, b64: fl.b64.slice(i * step, (i + 1) * step) });
+    await meta.set({ name, mime: fl.mime, size: fl.size, parts, by, at: nowIso() });
     await log('task.file', tid);
     return { at: nowIso(), by, kind: 'file', text: name };
   }
@@ -676,6 +683,15 @@
     }
     return taskFiles[tid].rows;
   }
+  // The file's bytes: one field for older small files, or its parts.
+  async function fileBlob(tid, f) {
+    let b64 = f.b64;
+    if (!b64) {
+      const snap = await S.db.collection(`tasks/${tid}/files/${f.id}/parts`).get();
+      b64 = snap.docs.map((d) => d.data()).sort((a, b) => a.i - b.i).map((p) => p.b64).join('');
+    }
+    return new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: f.mime });
+  }
   // asReceiver: opened from a task link (#task-answer--<id>): always the receiver's page, whoever opens it.
   function teamTask(main, id, asReceiver = false) {
     const t = S.tasks.find((x) => x.id === id);
@@ -686,17 +702,16 @@
     const attach = h('button', {}, 'Attach file');
     attach.addEventListener('click', busy(attach, async () => {
       const fl = file.files[0]; if (!fl) return;
-      if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in a message.`); return; }
+      if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in a message.`); return; }
       if (!FILE_OK(fl.type)) { toast('error', 'Attach a PDF, photo, Word or Excel file, text or a voice recording.'); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
       try {
-        await S.db.collection(`tasks/${t.id}/files`).add({ name: fl.name.slice(0, 120), mime: fl.type, size: fl.size, b64, by: S.me, at: nowIso() });
-        await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'file', text: fl.name.slice(0, 120) }] });
-        await log('task.file', t.id);
+        const line = await putTaskFile(t.id, { name: fl.name, mime: fl.type, size: fl.size, b64 }, S.me);
+        await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), line] });
       } catch (e) { toast('error', `The file could not be saved: ${e.message ?? e.code}`); }
     }));
     const getFile = async (f) => {
-      const blob = new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime });
+      const blob = await fileBlob(t.id, f);
       if (S.dl) await S.dl.save({ filename: f.name, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.'));
       else toast('warn', 'Downloads are not available in this view.');
     };
@@ -743,7 +758,7 @@
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
     const fromName = t.from_name || nameOf(t.from ?? t.by);
-    const filesCard = files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null;
+    const filesCard = files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: async (e) => { const btn = e.target; const a = h('audio', { controls: true, src: URL.createObjectURL(await fileBlob(t.id, f)) }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null;
     const who = (e) => (e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)) + (e.via ? ` (entered by ${nameOf(e.via)})` : '');
     const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${who(e)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
     if (!manager() || asReceiver) {
@@ -756,7 +771,7 @@
         t.project ? h('p', {}, h('strong', {}, 'Project: '), t.project) : null,
         t.notes ? h('div', { class: 'card' }, h('h2', {}, 'Instructions'), h('div', { class: 'article-body' }, t.notes)) : null,
         out, answerCard,
-        !answerCard && mine && S.role !== 'viewer' && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'card' }, h('h2', {}, 'Attach a file'), h('label', { for: 'tf' }, `Document, photo or voice recording (optional, up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+        !answerCard && mine && S.role !== 'viewer' && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'card' }, h('h2', {}, 'Attach a file'), h('label', { for: 'tf' }, `Document, photo or voice recording (optional, up to ${MB(FILE_MAX)})`), h('div', { class: 'row' }, file, attach)) : null,
         filesCard, historyCard,
         asReceiver && manager() ? h('p', { class: 'hint' }, 'You are seeing the receiver\'s page. ', h('a', { href: `#team-item--${t.id}` }, 'Back to the manager\'s view')) : h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
       return;
@@ -773,8 +788,8 @@
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),
       manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
-        h('label', { for: 'tf' }, `Attach a document, photo or voice note (optional, up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
-      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
+        h('label', { for: 'tf' }, `Attach a document, photo or voice note (optional, up to ${MB(FILE_MAX)})`), h('div', { class: 'row' }, file, attach)) : null,
+      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: async (e) => { const btn = e.target; const a = h('audio', { controls: true, src: URL.createObjectURL(await fileBlob(t.id, f)) }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
       historyCard);
   }
   function teamReport(main) {
