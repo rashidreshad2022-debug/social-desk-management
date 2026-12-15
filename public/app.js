@@ -36,6 +36,11 @@
     if (!res.ok) throw Object.assign(new Error(data?.error ?? `Request failed (${res.status})`), { status: res.status });
     return data;
   }
+  // Sends a chosen file as it is (a short video can be up to 100 MB), not inside JSON.
+  async function uploadRaw(path, f) {
+    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.mime, 'X-File-Name': encodeURIComponent(f.name), 'X-CSRF-Token': me?.csrf ?? '' }, body: f.file });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new Error(d?.error ?? `The file was not sent (${res.status}).`); }
+  }
   // A request typed or spoken on Home is handed to the section that should prepare it (this tab only).
   const takeBrief = () => { const b = sessionStorage.getItem('sd-brief'); sessionStorage.removeItem('sd-brief'); return b; };
   let installPrompt = null;
@@ -482,10 +487,11 @@
     const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
     const all = await api(`/api/companies/${company.id}/members`);
     const meRow = all.find((m) => m.id === me.user.id) ?? { id: me.user.id, name: me.user.name, role: company.role };
-    const f = window.SocialDeskAssign.form({ maxFile: 25 * 1024 * 1024, people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
+    const f = window.SocialDeskAssign.form({ maxFile: 25 * 1024 * 1024, maxVideo: 100 * 1024 * 1024, people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
       onSave: async (v) => {
         const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { sender_id: v.sender, assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
-        if (v.file) await api(`/api/companies/${company.id}/tasks/${r.id}/files`, { method: 'POST', body: { name: v.file.name, mime: v.file.mime, b64: v.file.b64 } });
+        if (v.file) await uploadRaw(`/api/companies/${company.id}/tasks/${r.id}/files`, v.file);
+        if (v.link) await api(`/api/companies/${company.id}/tasks/${r.id}/links`, { method: 'POST', body: { link: v.link } });
         go(company.id, 'team', 'task', r.id);
       } });
     add(main, h('h1', {}, 'Quick Assign'),
@@ -532,14 +538,18 @@
       const choice = h('div', { class: 'choices-app' }, window.SocialDeskAssign.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
       const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
       const o = h('div');
-      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file', max: 25 * 1024 * 1024 });
+      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file', max: 25 * 1024 * 1024, maxVideo: 100 * 1024 * 1024, link: true });
       const send = h('button', { class: 'primary' }, 'Send my answer');
       send.addEventListener('click', busy(send, async () => {
         const v = choice.querySelector('input:checked')?.value;
         try {
-          const fl = await att.read();
-          if (fl) await api(`${base}/files`, { method: 'POST', body: { name: fl.name, mime: fl.mime, b64: fl.b64 } });
-          if (v === 'comment' && !text.value.trim() && fl) { render(); return; }
+          const fl = await att.pick();
+          const link = att.link();
+          if (['partial', 'failed'].includes(v) && !text.value.trim()) throw new Error('Please write what was done and what is left, or why.');
+          if (v === 'comment' && !text.value.trim() && !fl && !link) throw new Error('Write a comment, attach a file or paste a link.');
+          if (fl) await uploadRaw(`${base}/files`, fl);
+          if (link) await api(`${base}/links`, { method: 'POST', body: { link } });
+          if (v === 'comment' && !text.value.trim()) { render(); return; }
           if (v === 'comment') await api(`${base}/replies`, { method: 'POST', body: { text: text.value } });
           else await api(`${base}/action`, { method: 'POST', body: { action: v === 'done' ? 'submit' : v, text: text.value, version: t.version } });
           render();
@@ -574,10 +584,22 @@
       out, h('div', { class: 'row' }, actions),
       company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message — type or speak'), msg, voice(msg, 'Speak'), h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
         h('p', { class: 'hint' }, 'Files: PDF, image, text or a voice recording you made (up to 10 MB). Recording inside the app is not offered yet; use your phone\'s recorder and attach the file.')) : null,
-      t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`,
-        f.mime.startsWith('audio/') ? h('div', {}, h('audio', { controls: true, preload: 'none', src: `${base}/files/${f.id}` })) : null)))) : null,
+      (() => {
+        const links = t.history.filter((e) => e.kind === 'link' && /^https:\/\//.test(e.text));
+        if (!t.files.length && !links.length) return null;
+        const hide = (f) => { const b = h('button', { class: 'danger small' }, 'Delete from my list'); b.addEventListener('click', busy(b, async () => {
+          if (!confirm(`Remove "${f.name}" from your list? The other side keeps their copy.`)) return;
+          try { await api(`${base}/files/${f.id}/hide`, { method: 'POST', body: {} }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+        })); return b; };
+        return h('div', { class: 'card' }, h('h2', {}, 'Files and links'), h('ul', {},
+          t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.ceil(f.size / 1024)} KB`} `, hide(f),
+            f.mime.startsWith('audio/') ? h('div', {}, h('audio', { controls: true, preload: 'none', src: `${base}/files/${f.id}` })) : null,
+            f.mime.startsWith('video/') ? h('div', {}, h('video', { controls: true, preload: 'none', playsinline: true, src: `${base}/files/${f.id}`, style: 'max-width:100%;max-height:360px' })) : null)),
+          links.map((e) => h('li', {}, h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text), ` · link from ${e.user ?? '—'}`))),
+          h('p', { class: 'hint' }, 'Delete removes a file from your list only. The other side keeps it; when both sides have removed it, it is deleted to free space.'));
+      })(),
       h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'),
-        h('td', {}, h('span', { class: `badge ${['partial', 'failed'].includes(e.kind) ? 'overdue' : e.kind === 'submit' ? 'issued' : ''}` }, window.SocialDeskAssign.OUTCOME[e.kind] ?? e.kind)), h('td', {}, e.text)))))));
+        h('td', {}, h('span', { class: `badge ${['partial', 'failed'].includes(e.kind) ? 'overdue' : e.kind === 'submit' ? 'issued' : ''}` }, window.SocialDeskAssign.OUTCOME[e.kind] ?? e.kind)), h('td', {}, e.kind === 'link' && /^https:\/\//.test(e.text) ? h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text) : e.text)))))));
   }
 
   async function teamReport({ company, main }) {

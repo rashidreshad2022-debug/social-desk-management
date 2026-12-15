@@ -125,8 +125,9 @@
   // ---------- an optional file, placed under a message and before the send button ----------
   const EXT = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', heic: 'image/heic', txt: 'text/plain',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', ogg: 'audio/ogg' };
-  const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,image/*,audio/*';
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', ogg: 'audio/ogg', mp4: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp' };
+  const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,.mp4,.mov,image/*,audio/*,video/*';
+  const VIDEO_OK = /^video\/(mp4|quicktime|webm|3gpp)$/;
   // attachBox({ id, label, hint, max, shrinkOver, onChange }) → element with three buttons: Choose file, Review, Delete.
   // element.read() → null or { name, mime, b64, size }; element.clear(). Never required.
   // Photos larger than shrinkOver (bytes) are made smaller (longest side 2560 px, JPEG) so they upload fast; if the browser
@@ -145,7 +146,8 @@
       return new File([blob], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
     } catch { return null; }
   }
-  function attachBox({ id = 'att', label = 'Attach a file', hint = 'a document, photo or proof of the work', max = 10 * 1024 * 1024, shrinkOver = 2 * 1024 * 1024, onChange } = {}) {
+  // maxVideo: limit for short videos. link: true adds "Or paste a link" for long videos (Google Drive, WhatsApp…); element.link() → '' or the https link.
+  function attachBox({ id = 'att', label = 'Attach a file', hint = 'a document, photo, short video or proof of the work', max = 10 * 1024 * 1024, maxVideo = max, shrinkOver = 2 * 1024 * 1024, onChange, link = false } = {}) {
     const input = h('input', { type: 'file', id, accept: ACCEPT, class: 'qa-file-input', tabindex: '-1', 'aria-hidden': 'true' });
     const choose = h('button', { type: 'button', class: 'qa-choose' }, 'Choose file');
     const review = h('button', { type: 'button', class: 'qa-review', hidden: true, 'aria-expanded': 'false' }, 'Review');
@@ -153,8 +155,10 @@
     const name = h('span', { class: 'qa-file-name' });
     const state = h('span', { class: 'inv-hint', role: 'status' });
     const view = h('div', { class: 'qa-preview', hidden: true });
+    const linkIn = link ? h('input', { type: 'url', id: `${id}_link`, inputmode: 'url', maxlength: '500', placeholder: 'https://' }) : null;
     const box = h('div', { class: 'qa-attach' }, h('label', { for: id }, label, ' ', h('span', { class: 'inv-opt' }, '(optional)'), hint ? ` — ${hint}` : ''),
-      input, h('div', { class: 'qa-file-row' }, choose, review, del, name), state, view);
+      input, h('div', { class: 'qa-file-row' }, choose, review, del, name), state, view,
+      linkIn ? h('label', { for: linkIn.id, class: 'qa-link-label' }, 'Or paste a link ', h('span', { class: 'inv-opt' }, `(optional) — for a long video or a big file: Google Drive, WhatsApp, Dropbox, YouTube…`)) : null, linkIn);
     const mimeOf = (f) => f.type || EXT[(f.name.split('.').pop() || '').toLowerCase()] || '';
     let picked = null; let url = null; let busy = null;
     const show = () => {
@@ -177,6 +181,7 @@
       view.replaceChildren(
         m.startsWith('image/') ? h('img', { src: url, alt: picked.name }) :
         m.startsWith('audio/') ? h('audio', { controls: true, src: url }) :
+        m.startsWith('video/') ? h('video', { controls: true, src: url, playsinline: true, preload: 'metadata' }) :
         m === 'application/pdf' ? h('iframe', { src: url, title: picked.name }) :
         m === 'text/plain' ? h('pre', {}, 'Loading…') :
         h('p', { class: 'inv-hint' }, `${picked.name} (${sizeText(picked.size)}) — this kind of file cannot be shown here; it will be sent as it is.`),
@@ -193,7 +198,9 @@
         if (url) URL.revokeObjectURL(url); url = null;
         let file = f; let m = mime;
         if (f.size > shrinkOver) { state.textContent = 'Preparing the photo…'; const small = await shrinkPhoto(f, mime); if (small) { file = small; m = 'image/jpeg'; } }
-        if (file.size > max) { clear(`Too big (${sizeText(file.size)}): files can be up to ${sizeText(max)}. Choose a smaller file, or share a link in the message.`); return; }
+        const lim = m.startsWith('video/') ? maxVideo : max;
+        if (m.startsWith('video/') && !VIDEO_OK.test(m)) { clear('Use an MP4 or MOV video, or paste a link to it.'); return; }
+        if (file.size > lim) { clear(`Too big (${sizeText(file.size)}): ${m.startsWith('video/') ? 'videos' : 'files'} can be up to ${sizeText(lim)} here.${linkIn ? ' Put it in Google Drive or WhatsApp and paste the link below.' : ' Share a link to it in the message instead.'}`); return; }
         picked = { file, name: file.name, mime: m, size: file.size };
         state.textContent = file !== f ? `Photo made smaller for sending (${sizeText(f.size)} → ${sizeText(file.size)}). Ready to send.` : 'Ready to send. Press Review to check it.';
         show(); view.hidden = true; review.textContent = 'Review';
@@ -206,7 +213,16 @@
       return { name: picked.name, mime: picked.mime, b64, size: picked.size };
     };
     box.read = async () => { if (busy) await busy; return readPicked(); };
-    box.clear = () => clear();
+    // The chosen file itself (no copy in memory): { file, name, mime, size } or null.
+    box.pick = async () => { if (busy) await busy; return picked ? { ...picked } : null; };
+    box.link = () => {
+      const v = linkIn?.value.trim() ?? '';
+      if (!v) return '';
+      let u; try { u = new URL(v); } catch { u = null; }
+      if (!u || u.protocol !== 'https:' || v.length > 500) { linkIn.focus(); throw new Error('Paste a full link that starts with https://'); }
+      return u.href;
+    };
+    box.clear = () => { clear(); if (linkIn) linkIn.value = ''; };
     show();
     return box;
   }
@@ -290,12 +306,12 @@
     }
     let timer;
     ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(fill, 150); });
-    const att = attachBox({ id: 'qf', hint: 'instructions, a document or a photo for the person', max: opts.maxFile });
+    const att = attachBox({ id: 'qf', hint: 'instructions, a document, photo or short video for the person', max: opts.maxFile, maxVideo: opts.maxVideo ?? opts.maxFile, link: true });
     const save = h('button', { type: 'button', class: 'primary' }, 'Assign task');
     save.addEventListener('click', async () => {
       if (check().length) { banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       save.disabled = true;
-      try { await opts.onSave({ sender: whoIs(F.sender.value).id, assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim(), file: await att.read() }); }
+      try { await opts.onSave({ sender: whoIs(F.sender.value).id, assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim(), file: await att.pick(), link: att.link() }); }
       catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, `Not assigned yet: ${e.message}`)); }
       finally { save.disabled = false; }
     });
@@ -323,8 +339,10 @@
   }
 
   const OUTCOME = { assigned: 'Assigned', start: 'Started', submit: 'Done — sent for approval', partial: 'Partly done', failed: 'Could not do it', reply: 'Comment', message: 'Comment',
-    file: 'File', voice: 'Voice message', approve: 'Approved', return: 'Returned with changes', cancel: 'Cancelled', reopen: 'Reopened', edited: 'Changed' };
+    file: 'File', link: 'Link', unfile: 'File removed', voice: 'Voice message', approve: 'Approved', return: 'Returned with changes', cancel: 'Cancelled', reopen: 'Reopened', edited: 'Changed' };
   // What the receiver can answer.
   const ANSWERS = [['done', 'Done — solved'], ['partial', 'Partly done — some is left'], ['failed', 'Could not do it'], ['comment', 'Just a comment']];
-  window.SocialDeskAssign = { parse, sound, form, linkCard, attachBox, OUTCOME, ANSWERS };
+  // A chosen file as base64 (for editions that keep files in their database).
+  const toB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('The file could not be read.')); r.readAsDataURL(f); });
+  window.SocialDeskAssign = { parse, sound, form, linkCard, attachBox, toB64, OUTCOME, ANSWERS };
 })();

@@ -50,3 +50,9 @@ button.reject { color: #B91C1C; border-color: #FCA5A5; }
 .qa-preview { border: 1px solid #D9DCE8; border-radius: 10px; padding: 10px; background: #fff; }
 .qa-preview img { max-width: 100%; max-height: 420px; display: block; margin: 0 auto; border-radius: 6px; }
 .qa-preview iframe { width: 100%; height: 420px; border: 0; } .qa-preview audio { width: 100%; } .qa-preview pre { white-space: pre-wrap; max-height: 300px; overflow: auto; margin: 0; }
+.files { padding-left: 18px; } .files li { margin-bottom: 10px; } .hide-file { display: inline; margin-left: 6px; }
+.small-btn { min-height: 34px; padding: 0 12px; font-size: 13px; } .linkbox { display: grid; gap: 6px; margin: 10px 0; } .linkbox label { font-weight: 600; }
+.linkbox input { font: inherit; min-height: 44px; padding: 0 12px; border: 1px solid #D9DCE8; border-radius: 10px; }
+.qa-preview video { width: 100%; max-height: 420px; }
+.qa-attach [hidden] { display: none !important; }
+.files a, .hist a { word-break: break-all; }

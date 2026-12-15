@@ -617,12 +617,13 @@
       onSave: async (v) => {
         const p = ps.find((x) => x.id === v.assignee);
         const from = ps.find((x) => x.id === v.sender) ?? meP;
-        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${MB(FILE_MAX)} here.`); if (!FILE_OK(v.file.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.'); }
+        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${MB(FILE_MAX)} here. Paste a Google Drive or WhatsApp link instead.`); if (!FILE_OK(v.file.mime)) throw new Error(FILE_TEXT); }
         const ref = S.db.collection('tasks').doc();
         const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
-        const fileLine = v.file ? await putTaskFile(ref.id, v.file, S.me) : null;
+        const fileLine = v.file ? await putTaskFile(ref.id, { ...v.file, b64: await AS.toB64(v.file.file) }, S.me) : null;
+        const linkLine = v.link ? { at: nowIso(), by: S.me, kind: 'link', text: v.link } : null;
         await ref.set({ title: v.title, notes: v.notes, project: v.project || null, from: from.id, from_name: from.name, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
-          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }, ...(fileLine ? [fileLine] : [])] });
+          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }, ...(fileLine ? [fileLine] : []), ...(linkLine ? [linkLine] : [])] });
         await log('task.create', ref.id);
         go(`team-item--${ref.id}`);
       } });
@@ -661,11 +662,12 @@
   const FILE_MAX = 10 * 1024 * 1024;
   const PART = 450 * 1024;
   const MB = (n) => `${Math.round(n / 1048576 * 10) / 10} MB`;
-  const FILE_OK = (mime) => /^(image\/(png|jpeg|webp|heic)|audio\/.+|application\/pdf|text\/plain|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mime ?? '');
+  const FILE_OK = (mime) => /^(image\/(png|jpeg|webp|heic)|audio\/.+|video\/(mp4|quicktime|webm|3gpp)|application\/pdf|text\/plain|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mime ?? '');
+  const FILE_TEXT = 'Attach a PDF, photo, short video (MP4, MOV), Word or Excel file, text or a voice recording. For a long video, paste a link.';
   // Saves one file on a task and returns its history line (the caller adds it with its own update).
   async function putTaskFile(tid, fl, by) {
     if (fl.size > FILE_MAX) throw new Error(`Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in the message.`);
-    if (!FILE_OK(fl.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.');
+    if (!FILE_OK(fl.mime)) throw new Error(FILE_TEXT);
     const name = fl.name.slice(0, 120);
     const meta = S.db.collection(`tasks/${tid}/files`).doc();
     const step = Math.ceil(PART / 3) * 4; // base64 characters per part
@@ -692,6 +694,21 @@
     }
     return new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: f.mime });
   }
+  // One-sided delete: the file leaves this side's list ('manager' or 'receiver'); the other side keeps it.
+  // When both sides have removed it, its parts are deleted to free space.
+  async function hideTaskFile(t, f, side) {
+    const other = side === 'receiver' ? 'manager' : 'receiver';
+    const both = !!f.hidden?.[other];
+    const metaRef = S.db.doc(`tasks/${t.id}/files/${f.id}`);
+    if (both) {
+      const parts = await S.db.collection(`tasks/${t.id}/files/${f.id}/parts`).get();
+      for (const d of parts.docs) await S.db.doc(`tasks/${t.id}/files/${f.id}/parts/${d.id}`).delete();
+      await metaRef.delete();
+    } else await metaRef.update({ hidden: { ...(f.hidden ?? {}), [side]: true } });
+    await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'unfile',
+      text: `${f.name} — removed from the ${side === 'receiver' ? "receiver's" : "manager's"} list${both ? '; both sides removed it, so the file was deleted' : '; the other side still has it'}` }] });
+    await log('task.unfile', t.id);
+  }
   // asReceiver: opened from a task link (#task-answer--<id>): always the receiver's page, whoever opens it.
   function teamTask(main, id, asReceiver = false) {
     const t = S.tasks.find((x) => x.id === id);
@@ -703,7 +720,7 @@
     attach.addEventListener('click', busy(attach, async () => {
       const fl = file.files[0]; if (!fl) return;
       if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in a message.`); return; }
-      if (!FILE_OK(fl.type)) { toast('error', 'Attach a PDF, photo, Word or Excel file, text or a voice recording.'); return; }
+      if (!FILE_OK(fl.type)) { toast('error', FILE_TEXT); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
       try {
         const line = await putTaskFile(t.id, { name: fl.name, mime: fl.type, size: fl.size, b64 }, S.me);
@@ -732,24 +749,25 @@
       const choice = h('div', { class: 'choices-app' }, AS.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
       const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
       const o = h('div');
-      const att = AS.attachBox({ id: 'ans_file', max: FILE_MAX });
+      const att = AS.attachBox({ id: 'ans_file', max: FILE_MAX, maxVideo: FILE_MAX, link: true });
       const sendA = h('button', { class: 'primary' }, 'Send my answer');
       sendA.addEventListener('click', busy(sendA, async () => {
         const v = choice.querySelector('input:checked')?.value;
         const msgText = text.value.trim();
         if (['partial', 'failed'].includes(v) && !msgText) { o.replaceChildren(notice('error', 'Please write or say what was done and what is left, or why.')); text.focus(); return; }
-        let fl = null;
-        try { fl = await att.read(); } catch (e) { o.replaceChildren(notice('error', e.message)); return; }
-        if (v === 'comment' && !msgText && !fl) { o.replaceChildren(notice('error', 'Write or say your comment, or attach a file.')); return; }
+        let fl = null; let link = '';
+        try { link = att.link(); fl = await att.pick(); if (fl) fl = { ...fl, b64: await AS.toB64(fl.file) }; } catch (e) { o.replaceChildren(notice('error', e.message)); return; }
+        if (v === 'comment' && !msgText && !fl && !link) { o.replaceChildren(notice('error', 'Write or say your comment, attach a file or paste a link.')); return; }
         const kind = { done: 'submit', partial: 'partial', failed: 'failed', comment: 'message' }[v];
         const status = v === 'done' ? 'awaiting_approval' : v === 'comment' ? t.status : 'in_progress';
         const lines = [];
         if (fl) {
           try { lines.push({ ...(await putTaskFile(t.id, fl, actor)), ...(via ? { via } : {}) }); } catch (e) { o.replaceChildren(notice('error', `Not sent yet: ${e.message}`)); return; }
         }
+        if (link) lines.push({ at: nowIso(), by: actor, ...(via ? { via } : {}), kind: 'link', text: link });
         if (!(v === 'comment' && !msgText)) lines.unshift({ at: nowIso(), by: actor, ...(via ? { via } : {}), kind, text: msgText });
         await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), ...lines] });
-        if (lines[0]?.kind !== 'file') await log(`task.${kind}`, t.id);
+        if (!['file', 'link'].includes(lines[0]?.kind)) await log(`task.${kind}`, t.id);
         toast('ok', 'Your answer was sent.');
       }));
       return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text), att, o, h('div', { class: 'row' }, sendA));
@@ -758,7 +776,22 @@
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
     const fromName = t.from_name || nameOf(t.from ?? t.by);
-    const filesCard = files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: async (e) => { const btn = e.target; const a = h('audio', { controls: true, src: URL.createObjectURL(await fileBlob(t.id, f)) }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null;
+    // Files and links this side still sees. Delete is one-sided.
+    const side = !manager() || asReceiver ? 'receiver' : 'manager';
+    const mineFiles = (files ?? []).filter((f) => !f.hidden?.[side]);
+    const links = (t.history ?? []).filter((e) => e.kind === 'link' && /^https:\/\//.test(e.text ?? ''));
+    const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+    const play = (f, tag) => h('button', { onclick: async (e) => { const btn = e.target; const a = h(tag, { controls: true, playsinline: true, src: URL.createObjectURL(await fileBlob(t.id, f)), style: 'max-width:100%;max-height:360px' }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play');
+    const del = (f) => h('button', { class: 'danger', onclick: async (e) => {
+      const ok = await dialog({ title: 'Delete from my list?', body: `"${f.name}" will be removed from your list only. The other side keeps their copy.`, ok: 'Delete from my list', danger: true });
+      if (!ok) return; e.target.disabled = true;
+      try { await hideTaskFile(t, f, side); } catch (err) { e.target.disabled = false; toast('error', `Not removed: ${err.message ?? err.code}`); }
+    } }, 'Delete');
+    const filesCard = mineFiles.length || links.length ? h('div', { class: 'card' }, h('h2', {}, 'Files and links'),
+      mineFiles.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${size(f.size)} · ${nameOf(f.by)}`),
+        f.mime?.startsWith('audio/') ? play(f, 'audio') : f.mime?.startsWith('video/') ? play(f, 'video') : null, h('button', { onclick: () => getFile(f) }, 'Download'), del(f))),
+      links.map((e) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text), ` · link from ${e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)}`))),
+      h('p', { class: 'hint' }, 'Delete removes a file from your list only. The other side keeps it; when both sides have removed it, it is deleted to free space.')) : null;
     const who = (e) => (e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)) + (e.via ? ` (entered by ${nameOf(e.via)})` : '');
     const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${who(e)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
     if (!manager() || asReceiver) {
@@ -789,7 +822,7 @@
       manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
         h('label', { for: 'tf' }, `Attach a document, photo or voice note (optional, up to ${MB(FILE_MAX)})`), h('div', { class: 'row' }, file, attach)) : null,
-      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: async (e) => { const btn = e.target; const a = h('audio', { controls: true, src: URL.createObjectURL(await fileBlob(t.id, f)) }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
+      filesCard,
       historyCard);
   }
   function teamReport(main) {

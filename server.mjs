@@ -50,6 +50,40 @@ function cookies(req) {
   return Object.fromEntries((req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).filter((p) => p.length === 2));
 }
 
+// Sends a stored task file; supports Range so phones (Safari) can play videos and seek.
+function sendStored(req, res, f, disposition) {
+  const buf = Buffer.from(f.bytes);
+  const head = { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes', 'Content-Disposition': `${disposition}; filename="${f.name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}` };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, buf.length - Number(m[2]));
+    let end = m[1] && m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+    if (start > end || start >= buf.length) { res.writeHead(416, { 'Content-Range': `bytes */${buf.length}` }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${buf.length}`, 'Content-Length': end - start + 1 });
+    return res.end(buf.subarray(start, end + 1));
+  }
+  res.writeHead(200, { ...head, 'Content-Length': buf.length });
+  return res.end(buf);
+}
+
+// A file sent as it is (not inside JSON): used for short videos and large photos.
+async function rawBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, 'The file is too big. Videos can be up to 100 MB; for a longer video paste a link instead.');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+const rawFile = async (req) => {
+  let name = '';
+  try { name = decodeURIComponent(String(req.headers['x-file-name'] ?? '')); } catch { name = ''; }
+  return { name, mime: String(req.headers['content-type'] ?? ''), bytes: await rawBody(req, 101 * 1024 * 1024) };
+};
+const isRaw = (req) => req.method === 'POST' && !String(req.headers['content-type'] ?? '').startsWith('application/json') && !!req.headers['x-file-name'];
+
 async function body(req, limit) {
   const chunks = [];
   let size = 0;
@@ -109,11 +143,32 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
     }
     if (path === '/healthz') return send(200, { ok: true });
     // ---- Task page for the person a task is assigned to (no sign-in; the link is the key) ----
-    const tl = path.match(/^\/t\/([A-Za-z0-9_-]{20,64})$/);
+    const tl = path.match(/^\/t\/([A-Za-z0-9_-]{20,64})(?:\/files(?:\/([0-9a-f-]{36})(\/hide)?)?)?$/);
     if (tl) {
       const page = (status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }); res.end(html); };
       const found = tasklink.byToken(db, tl[1]);
       if (!found || !licenceActive(found.company)) return page(404, taskPage(null));
+      if (path.includes('/files')) {
+        const [, , fileId, hide] = tl;
+        if (!fileId && isRaw(req)) {
+          if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+          try { tasklink.uploadFile(db, found, await rawFile(req)); } catch (e) { if (!e.status || e.status >= 500) throw e; return send(e.status, { error: e.message }); }
+          return send(201, { ok: true });
+        }
+        if (fileId && !hide && req.method === 'GET') {
+          const f = tasklink.getFile(db, found, fileId);
+          if (!f) throw new HttpError(404, 'Not found.');
+          return sendStored(req, res, f, /^(image|video|audio)\/|pdf$/.test(f.mime) ? 'inline' : 'attachment');
+        }
+        if (fileId && hide && req.method === 'POST') {
+          if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+          await readForm(req);
+          try { tasklink.hideFile(db, found, fileId); } catch (e) { if (!e.status || e.status >= 500) throw e; return page(e.status, taskPage(tasklink.byToken(db, tl[1]), e.message)); }
+          res.writeHead(303, { Location: `/t/${tl[1]}?removed=1`, 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+        throw new HttpError(404, 'Not found.');
+      }
       if (req.method === 'POST') {
         if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
         let problem = null;
@@ -122,7 +177,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
         res.writeHead(303, { Location: `/t/${tl[1]}?sent=1`, 'Cache-Control': 'no-store' });
         return res.end();
       }
-      if (req.method === 'GET') { tasklink.markViewed(db, found); return page(200, taskPage(tasklink.byToken(db, tl[1]), null, url.searchParams.get('sent') === '1')); }
+      if (req.method === 'GET') { tasklink.markViewed(db, found); return page(200, taskPage(tasklink.byToken(db, tl[1]), null, url.searchParams.get('sent') === '1', url.searchParams.get('removed') === '1')); }
       throw new HttpError(404, 'Not found.');
     }
     // ---- Customer page for a shared quote or invoice (no account; the link is the key) ----
@@ -161,7 +216,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
     if (req.method !== 'GET' && crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' || path.endsWith('/videos/upload') ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 35_000_000 : 300_000);
+    const json = req.method === 'GET' || path.endsWith('/videos/upload') || (path.endsWith('/files') && isRaw(req)) ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 35_000_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -401,11 +456,11 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       need(WRITE);
       return send(200, team.weeklyReport(db, cid, { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
     }
-    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files|link)(?:\/([0-9a-f-]{36}))?)?$/);
+    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files|link|links)(?:\/([0-9a-f-]{36})(\/hide)?)?)?$/);
     if (tk) {
-      const [, taskId, part, fileId] = tk;
+      const [, taskId, part, fileId, hide] = tk;
       const args = { companyId: cid, user, role: company.role, taskId };
-      if (!part && req.method === 'GET') return send(200, team.detail(db, team.getTask(db, cid, user, company.role, taskId)));
+      if (!part && req.method === 'GET') return send(200, team.detail(db, team.getTask(db, cid, user, company.role, taskId), user.id));
       if (!part && req.method === 'PUT') { team.editTask(db, { ...args, input: json }); return send(200, { ok: true }); }
       if (part === 'action' && req.method === 'POST') { team.move(db, { ...args, action: json.action, text: json.text, version: json.version }); return send(200, { ok: true }); }
       if (part === 'replies' && req.method === 'POST') { team.reply(db, { ...args, text: json.text }); return send(201, { ok: true }); }
@@ -419,11 +474,16 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
         const token = tasklink.createLink(db, { companyId: cid, user, role: company.role, taskId, renew: json.renew === true });
         return send(201, { link: `${baseUrl ?? `http://${req.headers.host}`}/t/${token}` });
       }
-      if (part === 'files' && !fileId && req.method === 'POST') { team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 }); return send(201, { ok: true }); }
-      if (part === 'files' && fileId && req.method === 'GET') {
+      if (part === 'files' && !fileId && req.method === 'POST') {
+        if (isRaw(req)) { const f = await rawFile(req); team.addFile(db, { ...args, ...f }); }
+        else team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 });
+        return send(201, { ok: true });
+      }
+      if (part === 'files' && fileId && hide && req.method === 'POST') { team.hideFile(db, { ...args, fileId }); return send(200, { ok: true }); }
+      if (part === 'links' && !fileId && req.method === 'POST') { team.addLink(db, { ...args, link: json.link }); return send(201, { ok: true }); }
+      if (part === 'files' && fileId && !hide && req.method === 'GET') {
         const f = team.getFile(db, cid, user, company.role, taskId, fileId);
-        res.writeHead(200, { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store', 'Content-Disposition': `attachment; filename="${f.name}"` });
-        return res.end(Buffer.from(f.bytes));
+        return sendStored(req, res, f, /^(video|audio)\//.test(f.mime) ? 'inline' : 'attachment');
       }
     }
     // ---- Website Content Management ----

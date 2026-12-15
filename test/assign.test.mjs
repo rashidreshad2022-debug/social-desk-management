@@ -96,3 +96,51 @@ test('a task can be from someone else in the team; the receiver answers in the a
   assert.equal(t.status, 'in_progress');
   assert.equal(t.history.at(-1).kind, 'partial');
 });
+
+test('short videos and links; delete is one-sided (the other side keeps the file)', async () => {
+  const id = (await boss.req('POST', P('/tasks'), { assignee_id: samId, title: 'Film the shop front (fictional)', due_on: '2026-12-20' })).data.id;
+  const base = P(`/tasks/${id}`);
+  // The manager sends a short video as it is (not inside JSON) and a Google Drive link.
+  const raw = (who, path, bytes, mime, name) => fetch(ctx.base + path, { method: 'POST', headers: { 'Content-Type': mime, 'X-File-Name': encodeURIComponent(name), Cookie: who.cookie, 'X-CSRF-Token': who.csrf }, body: bytes });
+  const clip = Buffer.alloc(30 * 1024 * 1024, 1); // 30 MB clip (fictional bytes): more than 25 MB, allowed for video
+  assert.equal((await raw(boss, `${base}/files`, clip, 'video/mp4', 'shop front.mp4')).status, 201);
+  assert.equal((await raw(boss, `${base}/files`, clip, 'application/pdf', 'big.pdf')).status, 400, 'other files stay at 25 MB');
+  assert.equal((await raw({ cookie: boss.cookie, csrf: 'wrong' }, `${base}/files`, Buffer.from('x'), 'text/plain', 'a.txt')).status, 403, 'the session check applies to raw uploads');
+  assert.equal((await boss.req('POST', `${base}/links`, { link: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await boss.req('POST', `${base}/links`, { link: 'https://drive.google.com/file/d/fictional/view' })).status, 201);
+  let t = (await boss.req('GET', base)).data;
+  const video = t.files.find((f) => f.mime === 'video/mp4');
+  assert.ok(video && t.history.some((e) => e.kind === 'link'));
+  // Phones play videos with Range requests.
+  const part = await fetch(ctx.base + `${base}/files/${video.id}`, { headers: { Cookie: boss.cookie, Range: 'bytes=0-99' } });
+  assert.equal(part.status, 206);
+  assert.equal((await part.arrayBuffer()).byteLength, 100);
+  // The receiver sees the file and the link on the task page, and can send a file of their own.
+  const path = new URL((await boss.req('POST', `${base}/link`, {})).data.link).pathname;
+  let html = await (await fetch(ctx.base + path)).text();
+  assert.match(html, /shop front\.mp4/);
+  assert.match(html, /href="https:\/\/drive\.google\.com\/file\/d\/fictional\/view"/);
+  assert.match(html, /name="link"/);
+  const up = await fetch(ctx.base + `${path}/files`, { method: 'POST', headers: { 'Content-Type': 'video/quicktime', 'X-File-Name': encodeURIComponent('done.mov') }, body: Buffer.alloc(2048, 2) });
+  assert.equal(up.status, 201);
+  assert.equal((await post(path, { outcome: 'comment', text: '', uploaded: '1', link: 'https://wa.me/fictional' })).status, 303);
+  // The receiver deletes the manager's video from their list: gone for them, kept for the manager.
+  assert.equal((await fetch(ctx.base + `${path}/files/${video.id}/hide`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: '' })).status, 303);
+  html = await (await fetch(ctx.base + path)).text();
+  assert.doesNotMatch(html, /shop front\.mp4<\/a>/);
+  assert.equal((await fetch(ctx.base + `${path}/files/${video.id}`)).status, 404);
+  t = (await boss.req('GET', base)).data;
+  assert.ok(t.files.some((f) => f.id === video.id), 'the manager still has it');
+  const mov = t.files.find((f) => f.name === 'done.mov');
+  // The manager deletes the receiver's clip from their list: the receiver keeps it.
+  assert.equal((await boss.req('POST', `${base}/files/${mov.id}/hide`, {})).status, 200);
+  t = (await boss.req('GET', base)).data;
+  assert.ok(!t.files.some((f) => f.id === mov.id));
+  html = await (await fetch(ctx.base + path)).text();
+  assert.match(html, /done\.mov/);
+  // When both sides removed the video, the file itself is deleted to free space.
+  assert.equal((await boss.req('POST', `${base}/files/${video.id}/hide`, {})).status, 200);
+  const left = ctx.db ? ctx.db.prepare('SELECT COUNT(*) AS n FROM task_files WHERE id = ?').get(video.id).n : 0;
+  assert.equal(left, 0);
+  assert.ok((await boss.req('GET', base)).data.history.some((e) => e.kind === 'unfile' && /file was deleted/.test(e.text)));
+});

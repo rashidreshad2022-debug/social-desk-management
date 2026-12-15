@@ -157,7 +157,7 @@
   const VERB = { create: 'created', update: 'updated', edit: 'edited', review: 'sent for review', ready_for_review: 'sent for review', submit: 'sent for approval',
     approve: 'approved', done: 'recorded as done by hand', done_by_hand: 'recorded as published by hand', cancel: 'cancelled', issue: 'issued', sent: 'marked as sent',
     accepted: 'marked accepted', paid: 'marked paid', void: 'voided', payment: 'payment recorded', payment_recorded: 'payment recorded', from_quote: 'created from a quote',
-    start: 'started', return: 'returned with changes', file: 'file attached', gmail_draft: 'draft created in Gmail', plan: '7-day plan saved', sold: 'marked sold',
+    start: 'started', return: 'returned with changes', file: 'file attached', unfile: 'file removed from one list', link: 'link added', gmail_draft: 'draft created in Gmail', plan: '7-day plan saved', sold: 'marked sold',
     upload: 'uploaded', cuts: 'cut list saved', approve_cuts: 'cut list approved', render: 'render started', delete: 'deleted', connect: 'connected',
     disconnect: 'disconnected', export: 'exported', logo: 'logo updated', activate: 'activated', add: 'added', role: 'role changed', set: 'updated',
     draft: 'drafted', accept: 'accepted', revoke: 'revoked', download: 'downloaded', assigned: 'assigned',
