@@ -40,3 +40,5 @@ button.reject { color: #B91C1C; border-color: #FCA5A5; }
 .voicebox { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .voicebox audio { vertical-align: middle; max-width: 100%; }
 .hist { padding-left: 18px; } .hist li { margin-bottom: 8px; }
+
+.attach { margin: 12px 0 4px; display: grid; gap: 6px; } .attach input[type=file] { font: inherit; }

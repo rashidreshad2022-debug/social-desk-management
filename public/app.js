@@ -485,6 +485,7 @@
     const f = window.SocialDeskAssign.form({ people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
       onSave: async (v) => {
         const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { sender_id: v.sender, assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
+        if (v.file) await api(`/api/companies/${company.id}/tasks/${r.id}/files`, { method: 'POST', body: { name: v.file.name, mime: v.file.mime, b64: v.file.b64 } });
         go(company.id, 'team', 'task', r.id);
       } });
     add(main, h('h1', {}, 'Quick Assign'),
@@ -531,17 +532,21 @@
       const choice = h('div', { class: 'choices-app' }, window.SocialDeskAssign.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
       const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
       const o = h('div');
+      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file' });
       const send = h('button', { class: 'primary' }, 'Send my answer');
       send.addEventListener('click', busy(send, async () => {
         const v = choice.querySelector('input:checked')?.value;
         try {
+          const fl = await att.read();
+          if (fl) await api(`${base}/files`, { method: 'POST', body: { name: fl.name, mime: fl.mime, b64: fl.b64 } });
+          if (v === 'comment' && !text.value.trim() && fl) { render(); return; }
           if (v === 'comment') await api(`${base}/replies`, { method: 'POST', body: { text: text.value } });
           else await api(`${base}/action`, { method: 'POST', body: { action: v === 'done' ? 'submit' : v, text: text.value, version: t.version } });
           render();
         } catch (e) { o.replaceChildren(notice('error', e.message)); }
       }));
-      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text, 'Speak'), o, h('div', { class: 'row' }, send),
-        h('p', { class: 'hint' }, 'Partly done and could-not-do-it need a short reason. A voice recording can be attached below.'));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text, 'Speak'), att, o, h('div', { class: 'row' }, send),
+        h('p', { class: 'hint' }, 'Partly done and could-not-do-it need a short reason. A file is optional.'));
     })();
     const actions = [
       can('start') && act('Start', 'start'),
@@ -553,7 +558,7 @@
     const msg = h('textarea', { id: 'rm', placeholder: 'Write an update or a question' });
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { try { await api(`${base}/replies`, { method: 'POST', body: { text: msg.value } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
-    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.txt,.mp3,.m4a,.webm,.wav,audio/*' });
+    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,.mp3,.m4a,.webm,.wav,audio/*' });
     const up = h('button', {}, 'Attach');
     up.addEventListener('click', busy(up, async () => {
       const fl = file.files[0]; if (!fl) return;

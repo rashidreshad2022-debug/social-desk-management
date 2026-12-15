@@ -262,3 +262,9 @@ nav.side .who button { color: var(--sd-ink2); border-color: var(--sd-line2); }
 .rcv-mode nav.side, .rcv-mode .sd-header, .rcv-mode .sd-tabbar, .rcv-mode .sd-scrim { display: none !important; }
 .rcv-mode .shell { grid-template-columns: minmax(0, 1fr); }
 .rcv-mode .sd-col-main > main { padding-top: 8px; }
+
+/* optional file under a message, before Send */
+.qa-attach { display: grid; gap: 6px; margin: 12px 0 4px; }
+.qa-attach label { font-weight: 600; }
+.qa-attach .inv-opt { font-weight: 400; color: var(--sd-muted, #6b7280); }
+.qa-attach input[type=file] { font: inherit; max-width: 100%; }

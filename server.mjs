@@ -117,7 +117,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (req.method === 'POST') {
         if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
         let problem = null;
-        try { tasklink.reply(db, found, await readForm(req, 12_000_000)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
+        try { tasklink.reply(db, found, await readForm(req, 26_000_000)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
         if (problem) return page(400, taskPage(tasklink.byToken(db, tl[1]), problem));
         res.writeHead(303, { Location: `/t/${tl[1]}?sent=1`, 'Cache-Control': 'no-store' });
         return res.end();

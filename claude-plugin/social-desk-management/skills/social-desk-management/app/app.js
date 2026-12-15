@@ -612,15 +612,17 @@
     if (!manager()) { add(main, notice('info', 'Only managers assign tasks.')); return; }
     const ps = people();
     const meP = ps.find((x) => x.id === S.me) ?? { id: S.me, name: S.profiles[S.me]?.name || 'Me', role: S.role };
-    const f = AS.form({ people: ps, me: meP, brief: takeBrief(), voice,
+    const f = AS.form({ people: ps, me: meP, brief: takeBrief(), voice, maxFile: FILE_MAX,
       onAddPerson: ['owner', 'admin'].includes(S.role) ? (name) => addPersonByName(name) : null,
       onSave: async (v) => {
         const p = ps.find((x) => x.id === v.assignee);
         const from = ps.find((x) => x.id === v.sender) ?? meP;
+        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${FILE_MAX / 1024} KB here.`); if (!FILE_OK(v.file.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.'); }
         const ref = S.db.collection('tasks').doc();
         const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
+        const fileLine = v.file ? await putTaskFile(ref.id, v.file, S.me) : null;
         await ref.set({ title: v.title, notes: v.notes, project: v.project || null, from: from.id, from_name: from.name, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
-          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }] });
+          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }, ...(fileLine ? [fileLine] : [])] });
         await log('task.create', ref.id);
         go(`team-item--${ref.id}`);
       } });
@@ -656,6 +658,16 @@
   }
   // Small files on a task (photos, PDFs), kept in this workspace's database. Large files belong in your own drive.
   const FILE_MAX = 600 * 1024;
+  const FILE_OK = (mime) => /^(image\/(png|jpeg|webp|heic)|audio\/.+|application\/pdf|text\/plain|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mime ?? '');
+  // Saves one file on a task and returns its history line (the caller adds it with its own update).
+  async function putTaskFile(tid, fl, by) {
+    if (fl.size > FILE_MAX) throw new Error(`Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in the message.`);
+    if (!FILE_OK(fl.mime)) throw new Error('Attach a PDF, photo, Word or Excel file, text or a voice recording.');
+    const name = fl.name.slice(0, 120);
+    await S.db.collection(`tasks/${tid}/files`).add({ name, mime: fl.mime, size: fl.size, b64: fl.b64, by, at: nowIso() });
+    await log('task.file', tid);
+    return { at: nowIso(), by, kind: 'file', text: name };
+  }
   const taskFiles = {};
   function filesOf(tid) {
     if (!taskFiles[tid]) {
@@ -670,12 +682,12 @@
     if (!t || (S.role === 'staff' && t.assignee !== S.me && !asReceiver)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
     if (location.hash.endsWith('--edit')) return taskEdit(main, t);
     const files = filesOf(t.id);
-    const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf,audio/*', });
+    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,image/*,audio/*' });
     const attach = h('button', {}, 'Attach file');
     attach.addEventListener('click', busy(attach, async () => {
       const fl = file.files[0]; if (!fl) return;
       if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in a message.`); return; }
-      if (!['image/png', 'image/jpeg', 'application/pdf'].includes(fl.type) && !fl.type.startsWith('audio/')) { toast('error', 'Attach a PNG, JPEG, PDF or a voice recording.'); return; }
+      if (!FILE_OK(fl.type)) { toast('error', 'Attach a PDF, photo, Word or Excel file, text or a voice recording.'); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
       try {
         await S.db.collection(`tasks/${t.id}/files`).add({ name: fl.name.slice(0, 120), mime: fl.type, size: fl.size, b64, by: S.me, at: nowIso() });
@@ -705,20 +717,27 @@
       const choice = h('div', { class: 'choices-app' }, AS.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
       const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
       const o = h('div');
+      const att = AS.attachBox({ id: 'ans_file', max: FILE_MAX });
       const sendA = h('button', { class: 'primary' }, 'Send my answer');
       sendA.addEventListener('click', busy(sendA, async () => {
         const v = choice.querySelector('input:checked')?.value;
         const msgText = text.value.trim();
         if (['partial', 'failed'].includes(v) && !msgText) { o.replaceChildren(notice('error', 'Please write or say what was done and what is left, or why.')); text.focus(); return; }
-        if (v === 'comment' && !msgText) { o.replaceChildren(notice('error', 'Write or say your comment.')); return; }
+        let fl = null;
+        try { fl = await att.read(); } catch (e) { o.replaceChildren(notice('error', e.message)); return; }
+        if (v === 'comment' && !msgText && !fl) { o.replaceChildren(notice('error', 'Write or say your comment, or attach a file.')); return; }
         const kind = { done: 'submit', partial: 'partial', failed: 'failed', comment: 'message' }[v];
         const status = v === 'done' ? 'awaiting_approval' : v === 'comment' ? t.status : 'in_progress';
-        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: actor, ...(via ? { via } : {}), kind, text: msgText }] });
-        await log(`task.${kind}`, t.id);
+        const lines = [];
+        if (fl) {
+          try { lines.push({ ...(await putTaskFile(t.id, fl, actor)), ...(via ? { via } : {}) }); } catch (e) { o.replaceChildren(notice('error', `Not sent yet: ${e.message}`)); return; }
+        }
+        if (!(v === 'comment' && !msgText)) lines.unshift({ at: nowIso(), by: actor, ...(via ? { via } : {}), kind, text: msgText });
+        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), ...lines] });
+        if (lines[0]?.kind !== 'file') await log(`task.${kind}`, t.id);
         toast('ok', 'Your answer was sent.');
       }));
-      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text), o, h('div', { class: 'row' }, sendA),
-        h('p', { class: 'hint' }, 'You can also attach a voice recording below.'));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text), att, o, h('div', { class: 'row' }, sendA));
     })() : null;
     const msg = h('textarea', { id: 'tm', placeholder: 'Update or question' });
     const send = h('button', {}, 'Add message');
@@ -737,7 +756,7 @@
         t.project ? h('p', {}, h('strong', {}, 'Project: '), t.project) : null,
         t.notes ? h('div', { class: 'card' }, h('h2', {}, 'Instructions'), h('div', { class: 'article-body' }, t.notes)) : null,
         out, answerCard,
-        mine && S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Attach a voice note or file'), h('label', { for: 'tf' }, `Photo, PDF or voice recording (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+        !answerCard && mine && S.role !== 'viewer' && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'card' }, h('h2', {}, 'Attach a file'), h('label', { for: 'tf' }, `Document, photo or voice recording (optional, up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
         filesCard, historyCard,
         asReceiver && manager() ? h('p', { class: 'hint' }, 'You are seeing the receiver\'s page. ', h('a', { href: `#team-item--${t.id}` }, 'Back to the manager\'s view')) : h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
       return;
@@ -754,7 +773,7 @@
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),
       manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
-        h('label', { for: 'tf' }, `Attach a photo, PDF or voice note (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
+        h('label', { for: 'tf' }, `Attach a document, photo or voice note (optional, up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
       files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), f.mime?.startsWith('audio/') ? h('button', { onclick: (e) => { const a = h('audio', { controls: true, src: URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime })) }); e.target.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play') : null, h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
       historyCard);
   }

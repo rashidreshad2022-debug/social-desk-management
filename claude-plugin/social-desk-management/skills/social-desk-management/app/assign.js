@@ -122,6 +122,37 @@
     return el;
   }
 
+  // ---------- an optional file, placed under a message and before the send button ----------
+  const EXT = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', heic: 'image/heic', txt: 'text/plain',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', ogg: 'audio/ogg' };
+  const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,image/*,audio/*';
+  // attachBox({ id, label, max }) → element; element.read() → null or { name, mime, b64, size }; element.clear()
+  function attachBox({ id = 'att', label = 'Attach a file', hint = 'a document, photo or proof of the work', max = 10 * 1024 * 1024 } = {}) {
+    const input = h('input', { type: 'file', id, accept: ACCEPT });
+    const state = h('span', { class: 'inv-hint', role: 'status' });
+    const box = h('div', { class: 'qa-attach' }, h('label', { for: id }, label, ' ', h('span', { class: 'inv-opt' }, '(optional)'), hint ? ` — ${hint}` : ''), input, state);
+    const mimeOf = (f) => f.type || EXT[(f.name.split('.').pop() || '').toLowerCase()] || '';
+    input.addEventListener('change', () => {
+      const f = input.files[0];
+      state.textContent = '';
+      if (!f) return;
+      if (f.size > max) { state.textContent = `Too big: files can be up to ${Math.round(max / 1048576 * 10) / 10} MB.`; input.value = ''; return; }
+      if (!mimeOf(f)) { state.textContent = 'Use a PDF, photo, Word or Excel file, text or a recording.'; input.value = ''; return; }
+      state.textContent = `Will be sent with it: ${f.name}`;
+    });
+    box.read = () => new Promise((res, rej) => {
+      const f = input.files[0];
+      if (!f) return res(null);
+      const r = new FileReader();
+      r.onload = () => res({ name: f.name, mime: mimeOf(f), b64: String(r.result).split(',')[1], size: f.size });
+      r.onerror = () => rej(new Error('The file could not be read.'));
+      r.readAsDataURL(f);
+    });
+    box.clear = () => { input.value = ''; state.textContent = ''; };
+    return box;
+  }
+
   // ---------- the Quick Assign form ----------
   // opts: { people:[{id,name,role}], brief, voice(field), onSave({assignee, title, project, due, time, notes}) -> Promise }
   function form(opts) {
@@ -201,18 +232,19 @@
     }
     let timer;
     ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(fill, 150); });
+    const att = attachBox({ id: 'qf', hint: 'instructions, a document or a photo for the person', max: opts.maxFile });
     const save = h('button', { type: 'button', class: 'primary' }, 'Assign task');
     save.addEventListener('click', async () => {
       if (check().length) { banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       save.disabled = true;
-      try { await opts.onSave({ sender: whoIs(F.sender.value).id, assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
+      try { await opts.onSave({ sender: whoIs(F.sender.value).id, assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim(), file: await att.read() }); }
       catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, `Not assigned yet: ${e.message}`)); }
       finally { save.disabled = false; }
     });
     const root = h('div', {},
       h('div', { class: 'card command' }, h('label', { for: 'qa' }, 'Say or type who should do what, and by when — the form fills itself'), ta, opts.voice ? opts.voice(ta) : null, heard),
       h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('sender', 'From (sender)', true), box('person', 'To (receiver)', true), list, h('div', {}), box('due', 'Deadline day', true), box('time', 'Time'), h('div', {}), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
-        banner, out, h('div', { class: 'row' }, save)));
+        att, banner, out, h('div', { class: 'row' }, save)));
     root.addEventListener('change', check);
     root.addEventListener('input', check);
     if (ta.value) fill(); else check();
@@ -236,5 +268,5 @@
     file: 'File', voice: 'Voice message', approve: 'Approved', return: 'Returned with changes', cancel: 'Cancelled', reopen: 'Reopened', edited: 'Changed' };
   // What the receiver can answer.
   const ANSWERS = [['done', 'Done — solved'], ['partial', 'Partly done — some is left'], ['failed', 'Could not do it'], ['comment', 'Just a comment']];
-  window.SocialDeskAssign = { parse, sound, form, linkCard, OUTCOME, ANSWERS };
+  window.SocialDeskAssign = { parse, sound, form, linkCard, attachBox, OUTCOME, ANSWERS };
 })();

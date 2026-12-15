@@ -61,12 +61,20 @@ test('task with a deadline time; the person answers through the link with a voic
   assert.equal(t.files[0].mime, 'audio/webm');
   const home = (await boss.req('GET', P('/home'))).data;
   assert.ok(home.approvals.some((a) => a.link.endsWith(id) && /partly done/.test(a.meta)), 'the manager is told on Home');
-  assert.equal((await post(path, { outcome: 'done', text: 'All done.' })).status, 303);
+  assert.match(html, /Attach a file <span class="muted">\(optional\)/, 'an optional file box sits under the message');
+  const pdf = Buffer.from('%PDF-1.4 fictional proof').toString('base64');
+  assert.equal((await post(path, { outcome: 'comment', text: '', doc: pdf, doc_mime: 'application/pdf', doc_name: 'proof (fictional).pdf' })).status, 303, 'a file alone is a valid comment');
+  assert.equal((await post(path, { outcome: 'comment', text: 'x', doc: pdf, doc_mime: 'application/x-msdownload', doc_name: 'a.exe' })).status, 400, 'unknown file types are refused');
+  assert.equal((await post(path, { outcome: 'done', text: 'All done.', doc: pdf, doc_mime: 'application/pdf', doc_name: 'final.pdf' })).status, 303);
   t = (await boss.req('GET', P(`/tasks/${id}`))).data;
   assert.equal(t.status, 'awaiting_approval');
+  assert.deepEqual(t.files.map((f) => f.name).sort(), ['final.pdf', 'proof _fictional_.pdf', t.files.find((f) => f.mime === 'audio/webm').name].sort());
+  assert.ok(t.history.some((e) => e.kind === 'file' && e.text === 'final.pdf' && e.user === 'Sam'));
+  assert.equal((await post(path, { outcome: 'done', text: 'No file this time.' })).status, 303, 'the file is never required');
   assert.equal((await boss.req('GET', P(`/tasks/${id}/link`))).data.viewed_at != null, true);
   // Closed tasks no longer take answers; a new link replaces the old one.
-  await boss.req('POST', P(`/tasks/${id}/action`), { action: 'approve', version: t.version });
+  t = (await boss.req('GET', P(`/tasks/${id}`))).data;
+  assert.equal((await boss.req('POST', P(`/tasks/${id}/action`), { action: 'approve', version: t.version })).status, 200);
   assert.equal((await post(path, { outcome: 'comment', text: 'hi' })).status, 400);
   assert.equal((await fetch(ctx.base + '/t/' + 'y'.repeat(30))).status, 404);
 });
