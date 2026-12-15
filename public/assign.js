@@ -128,12 +128,22 @@
     const people = opts.people ?? [];
     const ta = h('textarea', { id: 'qa', value: opts.brief ?? '', placeholder: 'e.g. Sara: translate the computer manual, project Atlas, by December 18 at 4 pm\nیا: فرشید، ترجمهٔ راهنمای کامپیوتر، پروژه اطلس، تا ۱۸ دسامبر ساعت ۴ بعد از ظهر' });
     const F = {
-      person: h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), people.map((p) => h('option', { value: p.id }, `${p.name}${p.role ? ` (${p.role})` : ''}`))),
+      // Person: type a name or pick one from the list (both work); it must be someone in your team.
+      person: h('input', { id: 'qp', list: 'qp_list', autocomplete: 'off', placeholder: 'Type a name or choose' }),
       title: h('input', { id: 'qt' }),
       due: h('input', { id: 'qd', type: 'date' }),
       time: h('input', { id: 'qh', type: 'time' }),
       project: h('input', { id: 'qj', placeholder: 'optional' }),
       notes: h('textarea', { id: 'qn', placeholder: 'Your full instruction is kept here for the person' }),
+    };
+    const list = h('datalist', { id: 'qp_list' }, people.map((p) => h('option', { value: p.name }, p.role ?? '')));
+    // The typed or picked name → the team member it means (same name, or the same name in the other script).
+    const whoIs = (txt) => {
+      const t = String(txt ?? '').trim();
+      if (!t) return null;
+      return people.find((p) => p.name.toLowerCase() === t.toLowerCase())
+        ?? people.find((p) => { const a = t.split(/\s+/); const b = p.name.split(/\s+/); return a.length <= b.length && a.every((w, i) => sound(w) && sound(w) === sound(b[i])); })
+        ?? null;
     };
     const touched = new Set();
     Object.entries(F).forEach(([k, el]) => el.addEventListener('input', () => touched.add(k)));
@@ -145,7 +155,9 @@
     function check() {
       const miss = [];
       const flag = (k, bad, what) => { F[k].closest('.inv-field').classList.toggle('missing', bad); if (bad) miss.push(what); };
-      flag('person', !F.person.value, 'person');
+      const who = whoIs(F.person.value);
+      flag('person', !who, F.person.value.trim() ? 'person (not in your team)' : 'person');
+      F.person.closest('.inv-field').querySelector('.inv-req').textContent = F.person.value.trim() && !who ? 'Not in your team — choose from the list, or invite them in Settings → People' : 'Required';
       flag('title', !F.title.value.trim(), 'task');
       flag('due', !F.due.value, 'deadline day');
       banner.hidden = !miss.length;
@@ -156,7 +168,7 @@
     function fill() {
       const p = parse(ta.value, people);
       const set = (k, v) => { if (v != null && !touched.has(k)) F[k].value = v; };
-      set('person', p.assignee ?? '');
+      set('person', people.find((x) => x.id === p.assignee)?.name ?? '');
       set('title', p.title ?? '');
       set('due', p.due ?? '');
       set('time', p.time ?? '');
@@ -172,13 +184,13 @@
     save.addEventListener('click', async () => {
       if (check().length) { banner.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       save.disabled = true;
-      try { await opts.onSave({ assignee: F.person.value, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
+      try { await opts.onSave({ assignee: whoIs(F.person.value).id, title: F.title.value.trim(), project: F.project.value.trim(), due: F.due.value, time: F.time.value, notes: F.notes.value.trim() }); }
       catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, `Not assigned yet: ${e.message}`)); }
       finally { save.disabled = false; }
     });
     const root = h('div', {},
       h('div', { class: 'card command' }, h('label', { for: 'qa' }, 'Say or type who should do what, and by when — the form fills itself'), ta, opts.voice ? opts.voice(ta) : null, heard),
-      h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('person', 'Person', true), box('due', 'Deadline day', true), box('time', 'Time'), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
+      h('div', { class: 'card sd-inv' }, h('div', { class: 'inv-grid qa-grid' }, box('person', 'Person', true), list, box('due', 'Deadline day', true), box('time', 'Time'), box('title', 'Task', true, true), box('project', 'Project'), box('notes', 'Notes for the person', false, true)),
         banner, out, h('div', { class: 'row' }, save)));
     root.addEventListener('change', check);
     root.addEventListener('input', check);
