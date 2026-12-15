@@ -227,6 +227,50 @@
     return box;
   }
 
+  // ---------- report period: Today, This week, This month, This year, or own dates ----------
+  // periodBar({ id, start = 'week', onChange({ from, to, label }) }) → element; element.range() → { from, to, label }
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const niceDay = (s) => new Date(`${s}T12:00:00`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+  function periodOf(kind, now = new Date()) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const to = ymd(d);
+    if (kind === 'day') return { from: to, to };
+    if (kind === 'week') { const m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return { from: ymd(m), to }; } // weeks start on Monday
+    if (kind === 'month') return { from: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), to };
+    if (kind === 'year') return { from: ymd(new Date(d.getFullYear(), 0, 1)), to };
+    return null;
+  }
+  const PERIODS = [['day', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['custom', 'Choose dates']];
+  function periodBar({ id = 'rp', start = 'week', dates: initial = null, onChange } = {}) {
+    let kind = start;
+    const from = h('input', { type: 'date', id: `${id}_from`, value: initial?.from ?? '' });
+    const to = h('input', { type: 'date', id: `${id}_to`, value: initial?.to ?? '' });
+    const label = h('p', { class: 'rp-label', role: 'status' });
+    const btns = PERIODS.map(([k, l]) => h('button', { type: 'button', class: 'rp-btn', 'data-k': k, 'aria-pressed': 'false' }, l));
+    const dates = h('div', { class: 'rp-dates', hidden: true }, h('div', {}, h('label', { for: from.id }, 'From'), from), h('div', {}, h('label', { for: to.id }, 'To'), to));
+    const box = h('div', { class: 'card rp' }, h('div', { class: 'rp-seg', role: 'group', 'aria-label': 'Report period' }, btns), dates, label);
+    const range = () => {
+      const r = kind === 'custom' ? { from: from.value, to: to.value } : periodOf(kind);
+      const name = PERIODS.find(([k]) => k === kind)[1];
+      return { ...r, kind, label: r.from && r.to ? `${kind === 'custom' ? 'Chosen dates' : name}: ${r.from === r.to ? niceDay(r.from) : `${niceDay(r.from)} – ${niceDay(r.to)}`}` : 'Choose both dates' };
+    };
+    const set = (k) => {
+      if (k === 'custom' && kind !== 'custom') { const r = periodOf(kind); from.value = r.from; to.value = r.to; }
+      kind = k;
+      btns.forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      dates.hidden = k !== 'custom';
+      const r = range();
+      if (k === 'custom' && r.from && r.to && r.to < r.from) { label.textContent = '"To" must be on or after "From".'; return; }
+      label.textContent = r.label;
+      if (r.from && r.to) onChange?.(r);
+    };
+    btns.forEach((b) => b.addEventListener('click', () => set(b.dataset.k)));
+    from.addEventListener('change', () => set('custom')); to.addEventListener('change', () => set('custom'));
+    box.range = range;
+    box.start = () => set(kind);
+    return box;
+  }
+
   // ---------- the Quick Assign form ----------
   // opts: { people:[{id,name,role}], brief, voice(field), onSave({assignee, title, project, due, time, notes}) -> Promise }
   function form(opts) {
@@ -344,5 +388,5 @@
   const ANSWERS = [['done', 'Done — solved'], ['partial', 'Partly done — some is left'], ['failed', 'Could not do it'], ['comment', 'Just a comment']];
   // A chosen file as base64 (for editions that keep files in their database).
   const toB64 = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('The file could not be read.')); r.readAsDataURL(f); });
-  window.SocialDeskAssign = { parse, sound, form, linkCard, attachBox, toB64, OUTCOME, ANSWERS };
+  window.SocialDeskAssign = { parse, sound, form, linkCard, attachBox, toB64, periodBar, periodOf, OUTCOME, ANSWERS };
 })();

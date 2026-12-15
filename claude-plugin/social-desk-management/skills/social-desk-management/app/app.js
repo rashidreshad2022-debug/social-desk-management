@@ -180,7 +180,7 @@
   const NAV = [
     ['home', 'Home'],
     ['billing', 'Quotes & Invoices', [['billing-chat', 'Chat'], ['billing', 'Dashboard'], ['billing-settings', 'Invoice settings']]],
-    ['team', 'Team Work Center', [['team-assign', 'Quick Assign'], ['team', 'Tasks'], ['team-report', 'Weekly report']]],
+    ['team', 'Team Work Center', [['team-assign', 'Quick Assign'], ['team', 'Tasks'], ['team-report', 'Report']]],
     ['website', 'Website Content', [['website-new', 'New article'], ['website', 'Articles']]],
     ['email', 'Email Desk', [['email-new', 'New email'], ['email', 'Drafts']]],
     ['posts', 'Posts & Scheduling', [['posts-new', 'New post'], ['posts-plan', '7-day plan'], ['posts', 'Calendar']]],
@@ -825,24 +825,34 @@
       filesCard,
       historyCard);
   }
+  // Team report: tasks only, for today, this week, this month, this year or chosen dates (Home and Reports are separate).
+  let reportKind = 'week'; let reportDates = null;
   function teamReport(main) {
-    if (!manager()) { add(main, notice('info', 'Only managers see the report.')); return; }
-    const from = h('input', { type: 'date', id: 'rf', value: plusDays(-6) });
-    const to = h('input', { type: 'date', id: 'rt', value: today() });
+    if (!manager()) { add(main, notice('info', 'Only managers see the team report.')); return; }
     const box = h('div');
-    const draw = () => {
-      const inR = (iso) => iso && iso.slice(0, 10) >= from.value && iso.slice(0, 10) <= to.value;
+    const draw = (p) => {
+      reportKind = p.kind; reportDates = { from: p.from, to: p.to };
+      const inR = (iso) => iso && iso.slice(0, 10) >= p.from && iso.slice(0, 10) <= p.to;
       const ev = S.tasks.flatMap((t) => (t.history ?? []).map((e) => ({ ...e, t })));
-      const inv = S.docs.filter((d) => d.kind === 'invoice' && d.status !== 'void' && inR(d.issued_at));
-      const pays = S.docs.flatMap((d) => d.payments ?? []).filter((p) => p.on >= from.value && p.on <= to.value);
-      box.replaceChildren(h('div', { class: 'tiles' }, tile(ev.filter((e) => e.kind === 'assigned' && inR(e.at)).length, 'Tasks assigned'), tile(ev.filter((e) => e.kind === 'approve' && inR(e.at)).length, 'Tasks completed'),
-        tile(ev.filter((e) => e.kind === 'return' && inR(e.at)).length, 'Returned'), tile(ev.filter((e) => e.kind === 'partial' && inR(e.at)).length, 'Reported partly done'), tile(ev.filter((e) => e.kind === 'failed' && inR(e.at)).length, 'Could not be done'), tile(S.tasks.filter((t) => t.due && t.due < today() && !['completed', 'cancelled'].includes(t.status)).length, 'Overdue now'),
-        tile(inv.length, 'Invoices issued'), tile(money(inv.reduce((a, d) => a + (d.total ?? 0), 0)), 'Invoiced'), tile(money(pays.reduce((a, p) => a + p.cents, 0)), 'Payments recorded')),
-      h('p', { class: 'hint' }, 'Counts come only from records in this workspace. Payments are those recorded by hand.'));
+      const n = (kind) => ev.filter((e) => e.kind === kind && inR(e.at));
+      const open = (t) => !['completed', 'cancelled'].includes(t.status);
+      const late = (t) => open(t) && t.due && t.due < today();
+      const people = [...new Set(S.tasks.map((t) => t.assignee))];
+      const rows = people.map((pid) => {
+        const mine = (list) => list.filter((e) => e.t.assignee === pid).length;
+        const ts = S.tasks.filter((t) => t.assignee === pid);
+        return { name: ts[0]?.assignee_name || nameOf(pid), assigned: mine(n('assigned')), completed: mine(n('approve')), partly: mine(n('partial')), could: mine(n('failed')), open: ts.filter(open).length, overdue: ts.filter(late).length };
+      }).filter((r) => r.assigned || r.completed || r.partly || r.could || r.open);
+      box.replaceChildren(
+        h('div', { class: 'tiles' }, tile(n('assigned').length, 'Tasks assigned'), tile(n('approve').length, 'Tasks completed'), tile(n('return').length, 'Returned'),
+          tile(n('partial').length, 'Reported partly done'), tile(n('failed').length, 'Could not be done'), tile(S.tasks.filter(late).length, 'Overdue now')),
+        h('h2', {}, 'By person'), rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Partly done', 'Could not', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.name), ...[r.assigned, r.completed, r.partly, r.could, r.open, r.overdue].map((v) => h('td', { class: 'num' }, String(v))))))) : h('p', { class: 'hint' }, 'No tasks in this period.'),
+        h('p', { class: 'hint' }, 'Counts come only from tasks recorded in this workspace. "Open now" and "Overdue now" are today\'s numbers, whatever the period.'));
     };
-    from.addEventListener('change', draw); to.addEventListener('change', draw);
-    add(main, h('h1', {}, 'Weekly report'), h('div', { class: 'card row' }, h('div', {}, h('label', { for: 'rf' }, 'From'), from), h('div', {}, h('label', { for: 'rt' }, 'To'), to)), box);
-    draw();
+    const bar = AS.periodBar({ id: 'rp', start: reportKind, dates: reportDates, onChange: draw });
+    add(main, h('h1', {}, 'Team report'), h('p', { class: 'sub-title' }, 'Team Work Center only: tasks assigned, done, returned, partly done and not done, for the period you choose.'), bar, box);
+    bar.start();
   }
 
   // ---------- Website, Email, Posts, Marketplace, Video: one approval workflow ----------

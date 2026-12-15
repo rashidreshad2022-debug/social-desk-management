@@ -283,3 +283,11 @@ nav.side .who button { color: var(--sd-ink2); border-color: var(--sd-line2); }
 .qa-link-label { margin-top: 6px; }
 .qa-attach input[type=url] { width: 100%; }
 .qa-attach [hidden] { display: none !important; }
+/* report period: Today · This week · This month · This year · Choose dates */
+.rp { display: grid; gap: 12px; }
+.rp-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.rp-btn { min-height: 40px; border-radius: 999px; padding: 0 16px; }
+.rp-btn.on { background: var(--sd-accent, #4F46E5); border-color: var(--sd-accent, #4F46E5); color: #fff; }
+.rp-dates { display: flex; flex-wrap: wrap; gap: 12px; }
+.rp-dates[hidden] { display: none; }
+.rp-label { margin: 0; color: var(--sd-muted, #6B7280); font-size: 14px; }

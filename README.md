@@ -13,7 +13,7 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 | Module | Working now | Still needs your accounts |
 |---|---|---|
 | Quotes & Invoices | Chat + Dashboard, PDF with logo, numbering, payments | — |
-| Team Work Center | Quick Assign, employee tasks, approve/return, files, weekly report | — |
+| Team Work Center | Quick Assign, employee tasks, approve/return, files, team report (today, week, month, year or chosen dates) | — |
 | Website Content Management | AI article drafts, WordPress connect, section allow-list, approval, send; or no website connected: approve, publish yourself, record it | test on a real WordPress site |
 | Email Desk | drafts, review, approval, one-click draft in your own Gmail (never sent by Social Desk), or open in your mail app | your Google OAuth client + refresh token (gmail.compose) |
 | Posts & Scheduling | drafts, 7-day plan, calendar, DST-safe times, approval | Buffer connection |

@@ -126,7 +126,7 @@
   const NAV = [
     ['home', 'Home'],
     ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard'], ['settings', 'Invoice settings']]],
-    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
+    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
     ['posts', 'Posts & Scheduling', [['new', 'New post'], ['plan', '7-day plan'], ['', 'Calendar']]], ['marketplace', 'Marketplace', [['new', 'New listing'], ['', 'Listings']]], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
@@ -603,25 +603,21 @@
   }
 
   async function teamReport({ company, main }) {
-    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can see the weekly report.')); return; }
-    const from = h('input', { type: 'date', id: 'rf', value: (() => { const d = new Date(); d.setDate(d.getDate() - 6); return d.toLocaleDateString('en-CA'); })() });
-    const to = h('input', { type: 'date', id: 'rt', value: today() });
+    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can see the team report.')); return; }
     const box = h('div');
-    const load = async () => {
+    const load = async (p) => {
       try {
-        const r = await api(`/api/companies/${company.id}/team/report?from=${from.value}&to=${to.value}`);
+        const r = await api(`/api/companies/${company.id}/team/report?from=${p.from}&to=${p.to}`);
         box.replaceChildren(
           h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.partly_done, 'Reported partly done'), tile(r.tasks.could_not, 'Could not be done'), tile(r.tasks.overdue_now, 'Overdue now')),
-          h('h2', {}, 'By person'), h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
-            h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))),
-          h('h2', {}, 'Sales follow-up'), h('div', { class: 'tiles' }, tile(r.sales.quotes_issued, 'Quotes issued'), tile(r.sales.invoices_issued, 'Invoices issued'), tile(money(r.sales.invoiced_cents), 'Invoiced (not void)'), tile(money(r.sales.payments_recorded_cents), `Payments recorded (${r.sales.payments_recorded})`)),
-          h('ul', { class: 'hint' }, r.notes.map((n) => h('li', {}, n))));
+          h('h2', {}, 'By person'), r.tasks.by_person.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Partly done', 'Could not', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
+            h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.partly_done ?? 0), h('td', { class: 'num' }, p.could_not ?? 0), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))) : h('p', { class: 'hint' }, 'No tasks yet.'),
+          h('p', { class: 'hint' }, 'Counts come only from tasks recorded in Social Desk for this company. "Open now" and "Overdue now" are today\'s numbers, whatever the period.'));
       } catch (e) { box.replaceChildren(notice('error', e.message)); }
     };
-    from.addEventListener('change', load); to.addEventListener('change', load);
-    add(main, h('h1', {}, 'Weekly report'), h('p', { class: 'sub-title' }, 'Built only from what is recorded in Social Desk for this company.'),
-      h('div', { class: 'row card' }, h('div', {}, h('label', { for: 'rf' }, 'From'), from), h('div', {}, h('label', { for: 'rt' }, 'To'), to)), box);
-    await load();
+    const bar = window.SocialDeskAssign.periodBar({ id: 'rp', start: 'week', onChange: load });
+    add(main, h('h1', {}, 'Team report'), h('p', { class: 'sub-title' }, 'Team Work Center only: tasks assigned, done, returned, partly done and not done, for the period you choose.'), bar, box);
+    bar.start();
   }
 
   // ---------- Website Content Management ----------
