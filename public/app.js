@@ -327,14 +327,16 @@
       quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
       unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }),
       discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
+      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected (not registered)']].map(([v, l]) => h('option', { value: v, selected: (it.tax_status ?? '') === v }, l))),
       tax: h('select', { 'aria-label': 'Tax type' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: Object.keys(it.taxes ?? {})[0] === t }, t || '—'))),
       rate: h('input', { value: Object.values(it.taxes ?? {})[0] ?? '', inputmode: 'decimal', 'aria-label': 'Tax rate %', placeholder: '%' }),
     };
     const tr = h('tr', {}, h('td', {}, f.description), h('td', {}, f.quantity), h('td', {}, f.unit_price), h('td', {}, f.discount), h('td', {}, f.tax_status), h('td', {}, f.tax), h('td', {}, f.rate),
       h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { tr.remove(); tr.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    tr.read = () => ({ description: f.description.value, quantity: f.quantity.value.trim(), unit_price: f.unit_price.value.trim(), discount: f.discount.value.trim() || '0',
-      tax_status: f.tax_status.value, taxes: f.tax_status.value === 'taxable' && f.tax.value ? { [f.tax.value]: f.rate.value.trim() } : {} });
+    // People type prices as "$400", "1,200" or "13%": keep only the number.
+    const n = (el) => el.value.replace(/[$\s,%]/g, '');
+    tr.read = () => ({ description: f.description.value, quantity: n(f.quantity), unit_price: n(f.unit_price), discount: n(f.discount) || '0',
+      tax_status: f.tax_status.value, taxes: f.tax_status.value === 'taxable' && f.tax.value ? { [f.tax.value]: n(f.rate) } : {} });
     return tr;
   }
 

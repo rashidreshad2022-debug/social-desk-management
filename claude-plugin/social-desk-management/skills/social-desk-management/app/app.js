@@ -196,6 +196,8 @@
     const hash = location.hash.slice(1) || 'home';
     const focused = document.activeElement;
     // Never rebuild under someone who is typing; refresh when they leave the field or change view.
+    // On a form (new/edit/chat/assign/plan), updates to other records never wipe what is typed: it redraws when you leave the page.
+    if (hash === lastHash && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(hash) && document.querySelector('#main input, #main textarea')) { pendingRender = false; return; }
     if (hash === lastHash && focused && ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) && document.getElementById('main')?.contains(focused)) { pendingRender = true; return; }
     pendingRender = false;
     lastHash = hash;
@@ -231,7 +233,7 @@
     if (slow.length) main.prepend(notice('warn', 'Some records could not be reached yet. What you see may be out of date.'));
   }
   let pendingRender = false;
-  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
+  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !/(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(location.hash.slice(1)) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
   window.addEventListener('hashchange', () => { lastHash = null; render(); });
   const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
 
@@ -392,15 +394,18 @@
       h('div', { class: 'card' }, h('label', { for: 'instr' }, 'Your request'), ta, voice(ta), h('div', { class: 'row' }, btn), out));
   }
   function itemRow(it = {}) {
+    if (!it.tax_status && !S.settings.gst_hst) it = { ...it, tax_status: 'not_collected' };
     const f = {
       description: h('input', { value: it.description ?? '', 'aria-label': 'Description' }), quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
       unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }), discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
+      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected (not registered)']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
       tax: h('select', { 'aria-label': 'Tax' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: it.tax === t }, t || '—'))),
       rate: h('input', { value: it.rate ?? '', inputmode: 'decimal', 'aria-label': 'Rate %', placeholder: '%' }),
     };
     const tr = h('tr', {}, Object.values(f).map((x) => h('td', {}, x)), h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { const tb = tr.parentNode; tr.remove(); tb?.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    tr.read = () => Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value.trim()]));
+    // People type prices as "$400", "1,200" or "13%": keep only the number.
+    const num = (k, v) => (['quantity', 'unit_price', 'discount', 'rate'].includes(k) ? v.replace(/[$\s,%]/g, '') : v);
+    tr.read = () => Object.fromEntries(Object.entries(f).map(([k, el]) => [k, num(k, el.value.trim())]));
     return tr;
   }
   function billingEditor(main, d) {
@@ -413,18 +418,18 @@
     const fld = (k, label, val, attrs = {}) => { F[k] = attrs.textarea ? h('textarea', { id: k, value: val ?? '' }) : h('input', { id: k, value: val ?? '', ...attrs }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, label), F[k], attrs.voice ? voice(F[k]) : null); };
     const body = h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'kind' }, 'Type'), kind),
       fld('issued', 'Issue date *', d?.issued ?? pre?.issued ?? today(), { type: 'date' }), fld('until', 'Valid until / due *', d?.until ?? pre?.due ?? plusDays(14), { type: 'date' }),
-      fld('client_name', 'Customer name *', d?.client?.name ?? pre?.person), fld('client_address', 'Customer address *', d?.client?.address), fld('client_contact', 'Customer email/phone', d?.client?.contact ?? pre?.email?.replace(/,$/, '')),
+      fld('client_name', 'Customer name *', d?.client?.name ?? pre?.person), fld('client_address', 'Customer address', d?.client?.address), fld('client_contact', 'Customer email/phone', d?.client?.contact ?? pre?.email?.replace(/,$/, '')),
       fld('manual', 'Own reference (optional)', d?.manual ?? pre?.title, { placeholder: 'Automatic: QT/INV-YYYY-0001' }), fld('place', 'Place of supply', d?.place ?? s.place_of_supply), fld('delivery', 'Delivery / service period', d?.delivery));
     const tbody = h('tbody');
     (d?.items?.length ? d.items : [{ quantity: '1', unit_price: pre?.base ?? '' }]).forEach((it) => tbody.append(itemRow(it)));
     const tot = h('div', { class: 'totals' });
-    const extra = h('div', { class: 'grid2' }, fld('terms', 'Scope and payment terms *', d?.terms ?? s.default_terms, { textarea: true, voice: true }), fld('pay', 'Payment instructions (invoices) *', d?.pay ?? s.payment_instructions, { textarea: true }), fld('notes', 'Internal notes', d?.notes ?? pre?.notes, { textarea: true, full: true, voice: true }));
+    const extra = h('div', { class: 'grid2' }, fld('terms', 'Scope and payment terms', d?.terms ?? s.default_terms, { textarea: true, voice: true }), fld('pay', 'Payment instructions (needed to issue an invoice)', d?.pay ?? s.payment_instructions, { textarea: true }), fld('notes', 'Internal notes', d?.notes ?? pre?.notes, { textarea: true, full: true, voice: true }));
     const taxOk = h('input', { type: 'checkbox', id: 'taxok', checked: d?.tax_confirmed });
     const out = h('div');
     const read = () => ({ kind: kind.value, issued: F.issued.value, until: F.until.value, client: { name: F.client_name.value.trim(), address: F.client_address.value.trim(), contact: F.client_contact.value.trim() },
       manual: F.manual.value.trim(), place: F.place.value.trim(), delivery: F.delivery.value.trim(), terms: F.terms.value.trim(), pay: F.pay.value.trim(), notes: F.notes.value.trim(), tax_confirmed: taxOk.checked, items: [...tbody.children].map((tr) => tr.read()) });
     const refresh = () => {
-      for (const k of ['client_name', 'client_address', 'terms']) F[k].parentNode.classList.toggle('missing', !F[k].value.trim());
+      F.client_name.parentNode.classList.toggle('missing', !F.client_name.value.trim());
       F.pay.parentNode.classList.toggle('missing', kind.value === 'invoice' && !F.pay.value.trim());
       try { const t = totals(read().items, kind.value); tot.replaceChildren(h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal))), ...t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.cents)))), h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total)))); }
       catch (e) { tot.replaceChildren(h('div', { class: 'hint' }, e.message)); }
@@ -433,7 +438,7 @@
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
       const v = read();
       try {
-        if (!v.client.name || !v.client.address) throw new Error('Enter the customer name and address.');
+        if (!v.client.name) { F.client_name.focus(); throw new Error('Enter the customer name.'); }
         if (v.until < v.issued) throw new Error('The due/valid-until date cannot be before the issue date.');
         if (v.manual && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(v.manual)) throw new Error('Own reference: letters, digits, - and _ only.');
         const t = totals(v.items, v.kind);
@@ -443,7 +448,7 @@
         sessionStorage.removeItem('sd-prefill');
         await log(`${v.kind}.${d ? 'update' : 'create'}`, ref.id);
         go(`billing-item--${ref.id}`);
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+      } catch (e) { out.replaceChildren(notice('error', `Not saved yet: ${e.message}`)); out.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     }));
     const wrap = h('div', { class: 'card' }, body, h('h2', {}, 'Line items'),
       h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
@@ -532,6 +537,7 @@
         if (!d.tax_confirmed) throw new Error('Confirm the tax treatment in Edit before issuing.');
         if (d.items.some((it) => it.tax_status === 'taxable') && !S.settings.gst_hst) throw new Error('Add your verified GST/HST number in Quotes & Invoices → Invoice settings before charging tax.');
         if (d.kind === 'invoice' && !d.pay) throw new Error('Add payment instructions before issuing an invoice.');
+        if (!d.client?.address) throw new Error('Add the customer address (Edit) before issuing.');
         if (!S.settings.legal_name || !S.settings.address) throw new Error('Add your company name and address in Settings → Company profile first: quotes and invoices need them.');
         if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing locks it and gives it a number. It is not sent to anyone.`, 'Issue')) return;
         const number = await nextNumber(d.kind, d.issued.slice(0, 4), d.manual);
