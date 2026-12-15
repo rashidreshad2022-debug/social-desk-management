@@ -611,6 +611,7 @@
     if (!manager()) { add(main, notice('info', 'Only managers assign tasks.')); return; }
     const ps = people();
     const f = AS.form({ people: ps, brief: takeBrief(), voice,
+      onAddPerson: ['owner', 'admin'].includes(S.role) ? (name) => addPersonByName(name) : null,
       onSave: async (v) => {
         const p = ps.find((x) => x.id === v.assignee);
         const ref = S.db.collection('tasks').doc();
@@ -952,6 +953,27 @@
   }
   // Company profile: only the company name is required. Phone and email are also printed on quotes and invoices.
   const EMAIL_RE = /[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/;
+  // A team member by name only: they get tasks and task notes, and you record their answers.
+  // (To open the app themselves they need access to it: Share → Contributor, inside your Claude organization.)
+  async function addPersonByName(name, role = 'staff') {
+    const n = String(name ?? '').replace(/\s+/g, ' ').trim();
+    if (!n || n.length > 80) throw new Error('Type the person\'s name.');
+    const dup = Object.values(S.members).find((m) => (m.name ?? '').toLowerCase() === n.toLowerCase());
+    if (dup) throw new Error(`${n} is already in your team.`);
+    const ref = S.db.collection('members').doc();
+    await ref.set({ name: n, role, added: nowIso(), by_name_only: true });
+    await log('member.add', ref.id);
+    S.members = { ...S.members, [ref.id]: { id: ref.id, name: n, role, by_name_only: true } };
+    return { id: ref.id, name: n, role };
+  }
+  function addByNameRow() {
+    const nm = h('input', { id: 'pn', placeholder: 'e.g. Farshid Reshad', autocomplete: 'off' });
+    const role = h('select', { id: 'pr', 'aria-label': 'Role' }, ['staff', 'manager', 'viewer'].map((r) => h('option', { value: r }, r)));
+    const msg = h('span', { class: 'hint', role: 'status' });
+    const b = h('button', { class: 'primary' }, 'Add person');
+    b.addEventListener('click', busy(b, async () => { try { const p = await addPersonByName(nm.value, role.value); nm.value = ''; msg.textContent = `${p.name} was added. You can now assign tasks to them.`; } catch (e) { msg.textContent = e.message; } }));
+    return h('div', {}, h('label', { for: 'pn' }, 'Add a person by name'), h('div', { class: 'row' }, h('div', { class: 'spacer' }, nm), role, b), msg);
+  }
   function viewSettings(main) {
     const admin = ['owner', 'admin'].includes(S.role);
     const s = S.settings;
@@ -995,7 +1017,9 @@
         h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
           f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' }), f('app_url', 'Link to this app (Share → Copy link), used for task links', { full: true })), out, h('div', { class: 'row' }, saveBtn)),
       h('div', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'hint' }, 'Share this page with colleagues in your Claude organization (Share button, as Contributor), then give them a role here. Staff see only their own tasks in this app. People outside your Claude organization cannot use voice, Claude help or Gmail here.'),
-        memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'), admin && S.user?.search ? [h('label', { for: 'pk' }, 'Add a person'), pick, hits] : null),
+        memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'),
+        admin ? addByNameRow() : null,
+        admin && S.user?.search ? [h('label', { for: 'pk' }, 'Or find a colleague in your Claude organization'), pick, hits] : null),
       h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Download every quote, invoice, payment, task, draft and setting as JSON.'),
         S.role === 'owner' ? h('div', { class: 'row' }, exportBtn()) : null));
   }

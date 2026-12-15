@@ -145,6 +145,16 @@
         ?? people.find((p) => { const a = t.split(/\s+/); const b = p.name.split(/\s+/); return a.length <= b.length && a.every((w, i) => sound(w) && sound(w) === sound(b[i])); })
         ?? null;
     };
+    const addBtn = h('button', { type: 'button', class: 'qa-add' }, 'Add to team');
+    addBtn.addEventListener('click', async () => {
+      addBtn.disabled = true;
+      try {
+        const p = await opts.onAddPerson(F.person.value.trim());
+        people.push(p); list.append(h('option', { value: p.name }, p.role ?? ''));
+        F.person.value = p.name; touched.add('person'); if (ta.value.trim()) fill(); else check();
+      } catch (e) { out.replaceChildren(h('div', { class: 'notice error', role: 'alert' }, e.message)); }
+      finally { addBtn.disabled = false; }
+    });
     const touched = new Set();
     Object.entries(F).forEach(([k, el]) => el.addEventListener('input', () => touched.add(k)));
     F.person.addEventListener('change', () => touched.add('person'));
@@ -157,7 +167,13 @@
       const flag = (k, bad, what) => { F[k].closest('.inv-field').classList.toggle('missing', bad); if (bad) miss.push(what); };
       const who = whoIs(F.person.value);
       flag('person', !who, F.person.value.trim() ? 'person (not in your team)' : 'person');
-      F.person.closest('.inv-field').querySelector('.inv-req').textContent = F.person.value.trim() && !who ? 'Not in your team — choose from the list, or invite them in Settings → People' : 'Required';
+      const req = F.person.closest('.inv-field').querySelector('.inv-req');
+      const typed = F.person.value.trim();
+      const state = typed && !who ? `new:${typed}` : 'req';
+      if (req.dataset.state !== state) { // redraw only on change, so a click on "Add to team" is not lost
+        req.dataset.state = state;
+        req.replaceChildren(...(typed && !who ? (opts.onAddPerson ? [`${typed} is not in your team yet. `, addBtn] : ['Not in your team — choose from the list, or invite them in Settings → People']) : ['Required']));
+      }
       flag('title', !F.title.value.trim(), 'task');
       flag('due', !F.due.value, 'deadline day');
       banner.hidden = !miss.length;
