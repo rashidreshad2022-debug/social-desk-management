@@ -516,7 +516,7 @@ window.SocialDeskStudio = (() => {
 
   // opts: { spec, media: {poster, video}, brand, logoSrc, editable, onChange(spec, media), save(filename, blob), caption(),
   //         format, makePicture(spec) → Promise<{kind:'image', data} | {kind:'svg', svg}, note?> (made automatically when the
-  //         post has no picture yet), autoVideo (make the reel at once) }
+  //         post has no picture yet), photoSearch (show the photo search words), autoVideo (make the reel at once) }
   function panel(opts) {
     let spec = normalize(opts.spec);
     const media = { poster: !!opts.media?.poster, video: !!opts.media?.video };
@@ -641,7 +641,7 @@ window.SocialDeskStudio = (() => {
         el('div', { class: 'st-preview' }, canvas, credit, el('div', { class: 'st-row' }, fmt)),
         el('div', { class: 'st-side' },
           opts.editable ? [el('h4', { class: 'st-sub' }, 'Designs — pick one'), designs, el('h4', { class: 'st-sub' }, 'Picture'),
-            el('div', { class: 'st-pic' }, el('label', {}, 'What the picture shows', picIn), styleSel), el('label', { class: 'st-q' }, 'Photo search words (English)', qIn), el('div', { class: 'st-row' }, newBtn, photoBtn, fileIn, noneBtn),
+            el('div', { class: 'st-pic' }, el('label', {}, 'What the picture shows', picIn), styleSel), opts.photoSearch ? el('label', { class: 'st-q' }, 'Photo search words (English)', qIn) : null, el('div', { class: 'st-row' }, newBtn, photoBtn, fileIn, noneBtn),
             el('div', { class: 'st-fields' }, field('headline', 'Headline on the poster', 70), field('badge', 'Badge (e.g. 15% OFF)', 16), field('sub', 'Line under the headline', 140, true), field('cta', 'Button text (e.g. Shop now)', 28),
               field('scenes', 'Video: one line per scene (2–5 lines)', 400, true)), el('div', { class: 'st-row' }, swatches, layout)] : null,
           el('div', { class: 'st-row' }, pngBtn, vidBtn, copyBtn), out, videoBox)));
