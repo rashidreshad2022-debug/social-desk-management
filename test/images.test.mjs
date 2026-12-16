@@ -17,7 +17,7 @@ test('picture style: photo by default, cartoon when asked (English and Dari)', (
   assert.equal(pictureStyle('post about our hiring day with a poster'), 'photo');
   assert.equal(pictureStyle('make a cartoon poster for kids'), 'cartoon');
   assert.equal(pictureStyle('یک پوستر کارتونی بساز'), 'cartoon');
-  assert.match(picturePrompt('an employer interviewing a candidate', 'photo'), /realistic, high-quality photograph.*No text/);
+  assert.match(picturePrompt('an employer interviewing a candidate', 'photo'), /realistic editorial photograph.*lower third.*No text/);
   assert.match(picturePrompt('a rocket', 'cartoon'), /cartoon illustration/);
   assert.equal(imageReady(imageConfig({})), false);
   assert.equal(imageReady(imageConfig({ SD_IMAGE_PROVIDER: 'openai', SD_IMAGE_API_KEY: 'k' })), true);
