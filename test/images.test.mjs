@@ -21,6 +21,8 @@ test('picture style: photo by default, cartoon when asked (English and Dari)', (
   assert.match(picturePrompt('a rocket', 'cartoon'), /cartoon illustration/);
   assert.equal(imageReady(imageConfig({})), false);
   assert.equal(imageReady(imageConfig({ SD_IMAGE_PROVIDER: 'openai', SD_IMAGE_API_KEY: 'k' })), true);
+  const o = imageConfig({ OPENAI_API_KEY: 'sk-test' });
+  assert.deepEqual([o.provider, o.apiKey, o.model], ['openai', 'sk-test', 'gpt-image-1']);
 });
 
 test('pictures from OpenAI and Google image models come back as data URLs', async () => {
