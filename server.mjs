@@ -9,6 +9,7 @@ import { gmailConfig } from './lib/gmail.mjs';
 import { aiConfig } from './lib/ai.mjs';
 import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
+import { handleTasks } from './lib/tasks.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js' };
@@ -17,7 +18,7 @@ const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
 const MODULES = [
   { key: 'billing', name: 'Quotes & Invoices', state: 'live', phase: 1 },
-  { key: 'team', name: 'Team Work Center', state: 'planned', phase: 2 },
+  { key: 'team', name: 'Team Work Center', state: 'live', phase: 2 },
   { key: 'website', name: 'Website Content Management', state: 'planned', phase: 2 },
   { key: 'email', name: 'Email Desk', state: 'live', phase: 3 },
   { key: 'posts', name: 'Posts & Scheduling', state: 'planned', phase: 3 },
@@ -238,6 +239,11 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     }
     if (sub === '/overview' && req.method === 'GET') {
       return send(200, overview(db, company, { period: url.searchParams.get('period') ?? 'month', year: url.searchParams.get('year') }));
+    }
+    if (sub.startsWith('/tasks')) {
+      const r = handleTasks({ db, user, company, sub, method: req.method, json, url });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
     }
     if (sub.startsWith('/email')) {
       const r = await handleEmail({ db, env, user, company, sub, method: req.method, json, url, base: baseOf(req) });

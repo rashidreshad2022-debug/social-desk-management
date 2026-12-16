@@ -123,6 +123,7 @@
   ];
 
   function render() {
+    document.querySelectorAll('dialog').forEach((d) => d.remove()); // a page change closes any open window
     const r = route();
     const company = me.companies.find((c) => c.id === r.company);
     if (!company) return go(me.companies[0].id, 'home');
@@ -147,7 +148,7 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, email: viewEmail, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
@@ -502,7 +503,7 @@
 
   async function viewHome(ctx) {
     const { company, main } = ctx;
-    const [c, s, mail] = await Promise.all([api(`/api/companies/${company.id}`), api(`/api/companies/${company.id}/summary`), api(`/api/companies/${company.id}/email`)]);
+    const [c, s, mail, o0] = await Promise.all([api(`/api/companies/${company.id}`), api(`/api/companies/${company.id}/summary`), api(`/api/companies/${company.id}/email`), api(`/api/companies/${company.id}/overview?period=month`)]);
     const modState = Object.fromEntries(me.modules.map((m) => [m.key, m]));
     const name = c.trading_name || c.legal_name;
 
@@ -530,24 +531,25 @@
         years.map((yy) => h('option', { value: yy, selected: yy === o.year }, yy)));
       const span = { week: 'This week', month: 'This month', year: `Year ${o.year}`, all: `${o.first_year} – ${o.this_year}` }[o.period];
       const t = o.totals;
-      const max = Math.max(1, ...o.series.map((b) => b.billing + b.email));
+      const max = Math.max(1, ...o.series.map((b) => b.billing + b.email + b.team));
       const bars = h('div', { class: 'bars', role: 'img', 'aria-label': `Work completed per ${o.period === 'week' ? 'week' : o.period === 'all' ? 'year' : 'month'}` },
         o.series.map((b) => {
-          const col = h('div', { class: 'bar', title: `${b.label}: ${b.billing} quotes/invoices/payments, ${b.email} emails sent` });
+          const col = h('div', { class: 'bar', title: `${b.label}: ${b.billing} quotes/invoices/payments, ${b.team} tasks done, ${b.email} emails sent` });
           const stack = h('div', { class: 'stack' });
           const seg1 = h('span', { class: 'b1' }); seg1.style.height = `${(b.billing / max) * 100}%`;
           const seg2 = h('span', { class: 'b2' }); seg2.style.height = `${(b.email / max) * 100}%`;
-          stack.append(seg2, seg1);
-          col.append(h('div', { class: 'v' }, b.billing + b.email || ''), stack, h('div', { class: 'x' }, b.label));
+          const seg3 = h('span', { class: 'b3' }); seg3.style.height = `${(b.team / max) * 100}%`;
+          stack.append(seg2, seg3, seg1);
+          col.append(h('div', { class: 'v' }, b.billing + b.email + b.team || ''), stack, h('div', { class: 'x' }, b.label));
           return col;
         }));
-      const total = o.series.reduce((a, b) => a + b.billing + b.email, 0);
+      const total = o.series.reduce((a, b) => a + b.billing + b.email + b.team, 0);
       report.replaceChildren(
         h('div', { class: 'row' }, h('h2', { id: 'rep-h' }, 'Reports'), h('span', { class: 'hint' }, span), h('div', { class: 'spacer' }), seg, yearSel),
         h('div', { class: 'tiles' },
           tile(t.quotes_issued, 'Quotes issued'), tile(t.invoices_issued, 'Invoices issued'), tile(money(t.payments_cents), 'Payments recorded'),
-          tile(t.emails_sorted, 'Emails sorted'), tile(t.emails_sent, 'Emails sent')),
-        h('div', { class: 'chart-head row' }, h('strong', {}, 'Work completed'), h('span', { class: 'legend b1' }, 'Quotes, invoices & payments'), h('span', { class: 'legend b2' }, 'Emails sent')),
+          tile(t.tasks_done, 'Tasks done'), tile(t.emails_sorted, 'Emails sorted'), tile(t.emails_sent, 'Emails sent')),
+        h('div', { class: 'chart-head row' }, h('strong', {}, 'Work completed'), h('span', { class: 'legend b1' }, 'Quotes, invoices & payments'), h('span', { class: 'legend b3' }, 'Tasks done'), h('span', { class: 'legend b2' }, 'Emails sent')),
         total ? bars : h('div', { class: 'empty' }, 'Nothing completed in this period yet.'),
         h('p', { class: 'hint' }, 'Counts come from your saved records only. Videos made, posts published and customer feedback will appear here when those features are built; nothing is estimated.'));
     };
@@ -556,6 +558,7 @@
     // The 7 features
     const featStat = {
       billing: `${s.drafts} drafts · ${s.overdue} overdue`,
+      team: o0.tasks_open.open ? `${o0.tasks_open.open} open · ${o0.tasks_open.overdue} late` : 'No open tasks',
       email: mail.mailboxes.length ? `${mail.counts.urgent} very urgent · ${mail.counts.later} less urgent` : 'No mailbox connected yet',
     };
     add(main, h('h2', {}, 'Your tools'), h('div', { class: 'features' }, FEATURES.map(([key, title, text, ic]) => {
@@ -567,7 +570,7 @@
     })));
 
     // Settings & connections
-    const recent = await api(`/api/companies/${company.id}/overview?period=month`).then((o) => o.recent);
+    const recent = o0.recent;
     const waitingDrafts = mail.counts.urgent + mail.counts.later;
     const logoBox = h('div');
     if (isAdminRole(company)) {
@@ -785,6 +788,125 @@
       h('div', { class: 'finder' }, instr, micButton(instr)), h('div', { class: 'row' }, draftBtn), editor, out, actions);
   }
 
+  // ---------- Team Work Center ----------
+  const TSTATUS = [['todo', 'To do'], ['doing', 'Doing'], ['blocked', 'Blocked'], ['done', 'Done']];
+  const PRIO = { normal: 'Normal', high: 'High', urgent: 'Urgent' };
+  const shortDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
+
+  async function viewTeam(ctx) {
+    const { company, main, r } = ctx;
+    const base = `/api/companies/${company.id}/tasks`;
+    const filter = r.rest[0] || 'all';
+    const openId = r.rest[1] || '';
+    const q = filter === 'mine' ? '?scope=mine' : filter === 'all' ? '' : `?assignee=${encodeURIComponent(filter)}`;
+    const data = await api(base + q);
+    const link = (f, t) => `#/c/${company.id}/team/${f}${t ? '/' + t : ''}`;
+    const out = h('div');
+
+    add(main, h('h1', {}, 'Team Work Center'), h('p', { class: 'sub-title' }, 'Give work to your team in one sentence and follow it until it is done.'));
+
+    // Quick Assign: one sentence → an editable task form. Nothing is saved until "Assign task".
+    if (data.can_work) {
+      const qa = h('input', { type: 'text', placeholder: data.can_assign_others ? 'e.g. Sara: call Atlas Travel about the invoice by Friday, urgent' : 'e.g. Order fabric samples tomorrow', 'aria-label': 'Quick Assign' });
+      const formBox = h('div');
+      const prep = h('button', { class: 'primary' }, 'Prepare');
+      const showForm = (p = {}) => formBox.replaceChildren(taskForm(company, data, p, async () => { formBox.replaceChildren(); qa.value = ''; render(); }));
+      const doPrep = busy(prep, async () => {
+        if (!qa.value.trim()) { showForm(); return; }
+        try { showForm(await api(`${base}/parse`, { method: 'POST', body: { text: qa.value } })); } catch (e) { formBox.replaceChildren(notice('error', e.message)); }
+      });
+      prep.addEventListener('click', doPrep);
+      qa.addEventListener('keydown', (e) => { if (e.key === 'Enter') doPrep(e); });
+      add(main, h('section', { class: 'card' }, h('h2', { class: 'tight' }, 'Quick Assign'),
+        h('p', { class: 'hint' }, 'Type or say who, what and when. You can check and change everything before it is saved.'),
+        h('div', { class: 'finder' }, qa, micButton(qa, () => doPrep()), prep, h('button', { onclick: () => showForm() }, 'Blank task')), formBox));
+    }
+
+    // People filter
+    const chip = (f, label, c) => h('a', { class: 'pchip', href: link(f), 'aria-current': filter === f ? 'page' : null }, label,
+      c ? h('span', { class: `pc${c.overdue ? ' late' : ''}` }, c.overdue ? `${c.open} · ${c.overdue} late` : c.open || '') : null);
+    const meM = data.members.find((m) => m.id === me.user.id);
+    add(main, h('nav', { class: 'people', 'aria-label': 'Whose tasks' }, chip('all', 'Everyone'), chip('mine', 'My tasks', meM),
+      data.members.filter((m) => m.id !== me.user.id).map((m) => chip(m.id, m.name, m)), data.unassigned.open ? chip('none', 'Not assigned', data.unassigned) : null), out);
+
+    // Board
+    const cols = TSTATUS.map(([k, l]) => {
+      const list = data.tasks.filter((t) => t.status === k);
+      return h('section', { class: `col col-${k}`, 'aria-label': l }, h('div', { class: 'col-h' }, h('strong', {}, l), h('span', { class: 'hint' }, list.length)),
+        list.length ? list.map((t) => taskCard(company, data, t, link(filter, t.id))) : h('div', { class: 'col-empty hint' }, k === 'done' ? 'Finished tasks show here for 30 days.' : 'Nothing here.'));
+    });
+    add(main, data.tasks.length || filter !== 'all' ? h('div', { class: 'board' }, cols)
+      : h('div', { class: 'card empty' }, data.can_work ? 'No tasks yet. Use Quick Assign above to give the first one.' : 'No tasks yet.'));
+    if (openId) taskDialog(company, data, openId, () => { location.hash = link(filter); });
+  }
+
+  function canMove(data, t) { return data.can_assign_others || (data.can_work && (t.assignee_id === me.user.id || (!t.assignee_id && t.created_by === me.user.id))); }
+
+  function taskCard(company, data, t, href) {
+    const move = async (s) => { await api(`/api/companies/${company.id}/tasks/${t.id}/status`, { method: 'POST', body: { status: s } }); render(); };
+    const next = { todo: ['doing', 'Start'], doing: ['done', 'Done ✓'], blocked: ['doing', 'Resume'] }[t.status];
+    const btn = next && canMove(data, t) ? h('button', { class: 'mini', onclick: (e) => { e.preventDefault(); move(next[0]).catch((x) => alert(x.message)); } }, next[1]) : null;
+    return h('a', { class: `task p-${t.priority}${t.overdue ? ' late' : ''}`, href },
+      h('div', { class: 'tt' }, t.title),
+      h('div', { class: 'row tm' }, t.priority !== 'normal' ? h('span', { class: `chip pr-${t.priority}` }, PRIO[t.priority]) : null,
+        t.due_on ? h('span', { class: `chip${t.overdue ? ' c-urgent' : ''}` }, (t.overdue ? 'Late · ' : 'Due ') + shortDay(t.due_on)) : null,
+        t.comments ? h('span', { class: 'chip' }, `💬 ${t.comments}`) : null),
+      h('div', { class: 'row tm' }, h('span', { class: 'who-av', 'aria-hidden': 'true' }, t.assignee ? initials(t.assignee) : '?'), h('span', { class: 'hint spacer' }, t.assignee ?? 'Not assigned'), btn));
+  }
+
+  function taskForm(company, data, p, done, existing) {
+    const title = h('input', { value: p.title ?? '', 'aria-label': 'Task' });
+    const who = h('select', { 'aria-label': 'Person', disabled: !data.can_assign_others },
+      h('option', { value: '' }, data.can_assign_others ? 'Not assigned yet' : 'Me'),
+      data.members.map((m) => h('option', { value: m.id, selected: m.id === (p.assignee_id ?? (data.can_assign_others ? '' : me.user.id)) }, m.name)));
+    const prio = h('select', { 'aria-label': 'Priority' }, Object.entries(PRIO).map(([k, l]) => h('option', { value: k, selected: k === (p.priority ?? 'normal') }, l)));
+    const due = h('input', { type: 'date', value: p.due_on ?? '', 'aria-label': 'Due date' });
+    const details = h('textarea', { value: p.details ?? '', placeholder: 'Details, address, phone number… (optional)', 'aria-label': 'Details' });
+    const o = h('div');
+    const save = h('button', { class: 'primary' }, existing ? 'Save changes' : 'Assign task');
+    save.addEventListener('click', busy(save, async () => {
+      const body = { title: title.value, assignee_id: who.value || null, priority: prio.value, due_on: due.value || null, details: details.value };
+      try {
+        if (existing) await api(`/api/companies/${company.id}/tasks/${existing.id}`, { method: 'PUT', body: { ...body, version: existing.version } });
+        else await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body });
+        await done();
+      } catch (e) { o.replaceChildren(notice('error', e.message)); }
+    }));
+    return h('div', { class: 'reply' },
+      p.understood?.length ? h('div', { class: 'chips' }, h('span', { class: 'hint' }, 'Understood as:'), p.understood.map((c) => h('span', { class: 'chip' }, c))) : null,
+      h('label', {}, 'What needs to be done'), title,
+      h('div', { class: 'grid3' }, h('div', {}, h('label', {}, 'Person'), who), h('div', {}, h('label', {}, 'Priority'), prio), h('div', {}, h('label', {}, 'Due date'), due)),
+      h('label', {}, 'Details'), details, o, h('div', { class: 'row' }, save, existing ? null : h('span', { class: 'hint' }, 'The person sees it under “My tasks” when they sign in.')));
+  }
+
+  async function taskDialog(company, data, taskId, close) {
+    let t;
+    try { t = await api(`/api/companies/${company.id}/tasks/${taskId}`); } catch (e) { document.getElementById('main')?.prepend(notice('error', e.message)); return; }
+    const dlg = h('dialog', { class: 'task-dlg', 'aria-labelledby': 'tdh' });
+    const shut = () => { dlg.close(); dlg.remove(); close(); };
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); shut(); });
+    const body = h('div');
+    const canEdit = data.can_assign_others || (data.can_work && t.created_by === me.user.id);
+    const statusRow = h('div', { class: 'seg', role: 'group', 'aria-label': 'Status' }, TSTATUS.map(([k, l]) => h('button', { 'aria-pressed': String(t.status === k), disabled: !canMove(data, t),
+      onclick: async () => { try { await api(`/api/companies/${company.id}/tasks/${t.id}/status`, { method: 'POST', body: { status: k } }); dlg.close(); dlg.remove(); render(); } catch (e) { body.prepend(notice('error', e.message)); } } }, l)));
+    const comment = h('textarea', { placeholder: 'Write an update or a question…', 'aria-label': 'Comment' });
+    const send = h('button', {}, 'Add comment');
+    send.addEventListener('click', busy(send, async () => {
+      if (!comment.value.trim()) return;
+      try { await api(`/api/companies/${company.id}/tasks/${t.id}/comments`, { method: 'POST', body: { body: comment.value } }); dlg.close(); dlg.remove(); taskDialog(company, data, taskId, close); } catch (e) { body.prepend(notice('error', e.message)); }
+    }));
+    const editBtn = canEdit ? h('button', { onclick: () => body.replaceChildren(taskForm(company, data, t, async () => { dlg.close(); dlg.remove(); render(); }, t)) }, 'Edit') : null;
+    add(body,
+      h('dl', { class: 'facts' }, h('dt', {}, 'Person'), h('dd', {}, t.assignee ?? 'Not assigned'), h('dt', {}, 'Due'), h('dd', { class: t.overdue ? 'late-t' : '' }, t.due_on ? shortDay(t.due_on) + (t.overdue ? ' (late)' : '') : '—'),
+        h('dt', {}, 'Priority'), h('dd', {}, PRIO[t.priority]), h('dt', {}, 'Given by'), h('dd', {}, `${t.created_by_name ?? '—'} · ${when(t.created_at)}`)),
+      t.details ? h('p', { class: 'pre' }, t.details) : null,
+      h('h3', {}, 'Updates'), t.comments_list.length ? h('ul', { class: 'feed' }, t.comments_list.map((c) => h('li', {}, h('div', {}, h('strong', {}, c.user), h('span', { class: 'hint' }, ' · ' + when(c.created_at)), h('p', { class: 'pre' }, c.body))))) : h('p', { class: 'hint' }, 'No updates yet.'),
+      data.can_work ? h('div', {}, comment, h('div', { class: 'row' }, send)) : null);
+    dlg.append(h('div', { class: 'row' }, h('h2', { id: 'tdh', class: 'spacer tight' }, t.title), editBtn, h('button', { onclick: shut, 'aria-label': 'Close' }, '×')), statusRow, body);
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
   // ---------- Connections ----------
   async function viewConnections({ company, main, r }) {
     const st = await api(`/api/companies/${company.id}/email`);
@@ -839,7 +961,6 @@
 
   // ---------- Planned modules: honest placeholders, no mock features ----------
   const PLANNED = {
-    team: ['Team Work Center', 'Quick Assign, employee sign-in and task tracking move here in Phase 2. Until then, use the owner edition\'s local Team Work Center.'],
     website: ['Website Content Management', 'Connect Website, New Article and Website Inbox move here in Phase 2 (WordPress first, drafts only until each site is verified).'],
     posts: ['Posts & Scheduling', 'Campaign drafts and Buffer scheduling with per-channel status arrive in Phase 3.'],
     marketplace: ['Marketplace', 'Listing drafts and buyer reply templates arrive in Phase 3. No automatic posting.'],
