@@ -46,6 +46,8 @@ Open the printed link and choose a password. Then:
 | `SD_SECRET_KEY` | 24+ random characters; encrypts mailbox tokens (AES-256-GCM). Needed for Email Desk. Keep it stable: changing it means reconnecting mailboxes | none |
 | `SD_GOOGLE_CLIENT_ID`, `SD_GOOGLE_CLIENT_SECRET` | Google Cloud OAuth client (type *Web application*) with the Gmail API enabled | none: Email Desk says Gmail is not set up |
 | `ANTHROPIC_API_KEY` | Optional. Claude writes reply drafts and "Write with AI" emails. Without it, editable templates are used | off |
+| `SD_IMAGE_PROVIDER`, `SD_IMAGE_API_KEY` | Optional. `openai` or `google` and its key: makes real-looking photos (or cartoons) for posters and reels. Without it, Claude draws the picture | off |
+| `SD_IMAGE_MODEL` | Optional image model (default `gpt-image-1` or `gemini-2.5-flash-image`) | — |
 | `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |
 
 ## Team Work Center
