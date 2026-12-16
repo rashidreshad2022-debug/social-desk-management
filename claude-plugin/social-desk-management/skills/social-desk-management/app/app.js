@@ -6,7 +6,7 @@
 {
   const $app = document.getElementById('app');
   const S = { db: null, user: null, dict: null, sample: null, dl: null, mcp: null, desktop: null, me: null, role: 'owner', canWrite: true,
-    settings: {}, members: {}, docs: [], tasks: [], drafts: [], activity: [], loaded: {}, profiles: {} };
+    settings: {}, members: {}, docs: [], tasks: [], drafts: [], activity: [], feedback: [], loaded: {}, profiles: {} };
 
   // ---------- small helpers ----------
   function h(tag, attrs, ...kids) {
@@ -62,7 +62,13 @@
   let stopActive = null;
   function voice(field) {
     const status = h('span', { class: 'voice-status', role: 'status' });
-    if (!S.dict) { status.textContent = 'Voice: use your keyboard\'s microphone key, or open this in the Claude desktop app or Chrome.'; return h('div', { class: 'voice' }, status); }
+    if (!S.dict) {
+      // The Claude phone app gives pages no microphone: the button opens the keyboard, whose own 🎤 key types what you say.
+      const kb = h('button', { type: 'button', class: 'voice-btn' }, '🎤 Speak');
+      kb.addEventListener('click', () => { field.focus(); status.textContent = 'Tap the 🎤 key on your keyboard and speak (for Dari, switch the keyboard to Persian first). Your words appear here to check.'; });
+      status.textContent = '';
+      return h('div', { class: 'voice' }, kb, status);
+    }
     const btn = h('button', { type: 'button', class: 'voice-btn', 'aria-pressed': 'false' }, '🎤 Speak');
     let on = false;
     let base = '';
@@ -179,8 +185,8 @@
   // ---------- shell ----------
   const NAV = [
     ['home', 'Home'],
-    ['billing', 'Quotes & Invoices', [['billing-chat', 'Chat'], ['billing', 'Dashboard']]],
-    ['team', 'Team Work Center', [['team-assign', 'Quick Assign'], ['team', 'Tasks'], ['team-report', 'Weekly report']]],
+    ['billing', 'Quotes & Invoices', [['billing-chat', 'Chat'], ['billing', 'Dashboard'], ['billing-settings', 'Invoice settings']]],
+    ['team', 'Team Work Center', [['team-assign', 'Quick Assign'], ['team', 'Tasks'], ['team-report', 'Report']]],
     ['website', 'Website Content', [['website-new', 'New article'], ['website', 'Articles']]],
     ['email', 'Email Desk', [['email-new', 'New email'], ['email', 'Drafts']]],
     ['posts', 'Posts & Scheduling', [['posts-new', 'New post'], ['posts-plan', '7-day plan'], ['posts', 'Calendar']]],
@@ -196,9 +202,12 @@
     const hash = location.hash.slice(1) || 'home';
     const focused = document.activeElement;
     // Never rebuild under someone who is typing; refresh when they leave the field or change view.
+    // On a form (new/edit/chat/assign/plan), updates to other records never wipe what is typed: it redraws when you leave the page.
+    if (hash === lastHash && formTouched && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(hash)) { pendingRender = false; return; }
     if (hash === lastHash && focused && ['INPUT', 'TEXTAREA', 'SELECT'].includes(focused.tagName) && document.getElementById('main')?.contains(focused)) { pendingRender = true; return; }
     pendingRender = false;
     lastHash = hash;
+    document.body.classList.remove('rcv-mode');
     const [view, id] = hash.includes('--') ? hash.split('--') : [hash, ''];
     const links = [];
     for (const [key, label, subs] of NAV) {
@@ -210,14 +219,17 @@
         links.push(h('a', { class: 'sub', href: `#${sk}`, 'aria-current': view === sk || (sk === key && view.startsWith(key + '-item')) ? 'page' : null, onclick: () => { navOpen = false; } }, sl));
       }
     }
-    const main = h('main', { id: 'main' }, h('button', { class: 'menu-btn', onclick: () => { navOpen = !navOpen; render(); } }, '☰ Menu'));
+    const main = h('main', { id: 'main' });
+    const hctx = homeCtx(view);
     $app.replaceChildren(h('div', { class: 'shell' },
-      h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, S.settings.legal_name || 'Social Desk Management'), ...links,
-        h('div', { class: 'who' }, S.profiles[S.me]?.name || 'Signed in', h('br'), h('span', { class: 'hint' }, `Role: ${S.role}`))), main));
+      h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, 'Social Desk Management'), ...links,
+        h('div', { class: 'who' }, S.profiles[S.me]?.name || 'Signed in', h('br'), h('span', { class: 'hint' }, `Role: ${S.role}`))),
+      h('div', { class: 'sd-scrim', onclick: () => { navOpen = false; render(); } }),
+      h('div', { class: 'sd-col-main' }, Home.header(hctx), main), Home.tabbar(hctx)));
     if (!S.db) { add(main, notice('warn', 'Records cannot be saved in this view (signed out, or the page is not in Claude). Open it from your Claude account.')); return; }
     const V = {
-      home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
-      team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'team-report': teamReport,
+      home: viewHome, billing: billingList, 'billing-chat': billingChat, 'billing-settings': billingSettings, 'billing-new': () => billingEditor(main, null), 'billing-item': () => billingDoc(main, id),
+      team: teamList, 'team-assign': teamAssign, 'team-item': () => teamTask(main, id), 'task-answer': () => teamTask(main, id, true), 'team-report': teamReport,
       approvals: viewApprovals, activity: viewActivity, settings: viewSettings, connections: viewConnections,
     };
     for (const m of Object.keys(MOD)) { V[MOD[m].route] = () => draftList(main, m); V[`${MOD[m].route}-new`] = () => draftEditor(main, m, null); V[`${MOD[m].route}-item`] = () => draftItem(main, m, id); }
@@ -228,32 +240,97 @@
     if (slow.length) main.prepend(notice('warn', 'Some records could not be reached yet. What you see may be out of date.'));
   }
   let pendingRender = false;
-  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
-  window.addEventListener('hashchange', () => { lastHash = null; render(); });
+  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !(formTouched && /(-new|--edit|^billing-chat|^team-assign|^posts-plan)/.test(location.hash.slice(1))) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { lastHash = null; render(); } }, 50));
+  // Once someone types in a form, updates to other records no longer redraw it (they would wipe the typing).
+  let formTouched = false;
+  document.addEventListener('input', (e) => { if (document.getElementById('main')?.contains(e.target)) formTouched = true; }, true);
+  window.addEventListener('hashchange', () => { lastHash = null; formTouched = false; render(); });
   const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l));
 
-  // ---------- Home: one command box for all seven sections ----------
+  // ---------- Home: the shared Home design (home.js), fed live from this workspace's records ----------
+  const Home = window.SocialDeskHome;
+  const DRAFT_MOD = { article: 'website', email: 'email', post: 'posts', listing: 'marketplace', video: 'video' };
+  const ROUTE_OF = { billing: 'billing', team: 'team', website: 'website', email: 'email', posts: 'posts', marketplace: 'marketplace', video: 'video' };
+  const lastPay = (d) => (d.payments ?? []).map((p) => p.on).filter(Boolean).sort().pop();
+  // Every record of the seven sections, in the one shape the Home page and its reports read.
+  function homeItems() {
+    const docs = S.role === 'staff' ? [] : S.docs.map((d) => {
+      const paid = (d.payments ?? []).reduce((a, p) => a + p.cents, 0);
+      return { id: d.id, module: 'billing', kind: d.kind, title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} ${d.number ?? '(draft)'} · ${d.client?.name ?? ''}`, detail: d.client?.contact,
+        link: `#billing-item--${d.id}`, state: { draft: 'draft', issued: 'open', sent: 'open', accepted: 'done', paid: 'done', void: 'cancelled' }[d.status] ?? 'open',
+        created: d.created ?? d.issued_at ?? d.updated, done: d.status === 'paid' ? (lastPay(d) ?? d.updated) : d.status === 'accepted' ? d.updated : null,
+        due: d.kind === 'invoice' ? d.until : null, payments: (d.payments ?? []).map((p) => ({ cents: p.cents, on: p.on })), balance: (d.total ?? 0) - paid, updated: d.updated };
+    });
+    const tasks = visibleTasks().map((t) => ({ id: t.id, module: 'team', title: t.title, detail: `${t.assignee_name ?? ''} ${t.project ?? ''}`, link: `#team-item--${t.id}`,
+      state: { awaiting_approval: 'review', completed: 'done', cancelled: 'cancelled' }[t.status] ?? 'open', created: t.created, updated: t.updated,
+      done: t.status === 'completed' ? ([...(t.history ?? [])].reverse().find((e) => e.kind === 'approve')?.at ?? t.updated) : null, due: t.due }));
+    const drafts = S.role === 'staff' ? [] : S.drafts.filter((d) => DRAFT_MOD[d.module]).map((d) => ({ id: d.id, module: DRAFT_MOD[d.module], title: d.title || '(untitled)', detail: JSON.stringify(d.data ?? {}),
+      link: `#${MOD[d.module].route}-item--${d.id}`, state: { ready_for_review: 'review' }[d.status] ?? d.status, created: d.created, updated: d.updated,
+      done: d.status === 'done' ? d.done?.at ?? d.updated : null, sold: !!d.done?.sold_at }));
+    return [...docs, ...tasks, ...drafts];
+  }
+  function homeModel() {
+    const items = homeItems();
+    const ago = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) : '');
+    const approvals = manager() ? [
+      ...S.drafts.filter((d) => d.status === 'ready_for_review' && DRAFT_MOD[d.module]).map((d) => ({ title: d.title, meta: `${MOD[d.module].name} · ready for review since ${ago(d.updated)}`, link: `#${MOD[d.module].route}-item--${d.id}`, at: d.updated })),
+      ...S.tasks.filter((t) => t.status === 'awaiting_approval').map((t) => ({ title: t.title, meta: `Team Work Center · sent by ${t.assignee_name || nameOf(t.assignee)} · ${ago(t.updated)}`, link: `#team-item--${t.id}`, at: t.updated })),
+      ...S.tasks.filter((t) => !['completed', 'cancelled', 'awaiting_approval'].includes(t.status)).map((t) => ({ t, e: [...(t.history ?? [])].reverse().find((x) => !['file', 'voice', 'message'].includes(x.kind)) }))
+        .filter(({ e }) => e && ['partial', 'failed'].includes(e.kind))
+        .map(({ t, e }) => ({ title: t.title, meta: `Team Work Center · ${t.assignee_name || nameOf(t.assignee)}: ${e.kind === 'partial' ? 'partly done' : 'could not do it'}${e.text ? ` — ${e.text.slice(0, 80)}` : ''} · ${ago(e.at)}`, link: `#team-item--${t.id}`, at: e.at })),
+      ...S.docs.filter((d) => d.status === 'draft').map((d) => ({ title: `${d.kind === 'quote' ? 'Quote' : 'Invoice'} draft · ${d.client?.name ?? ''}`, meta: `Quotes & Invoices · not issued yet · ${ago(d.updated)}`, link: `#billing-item--${d.id}`, at: d.updated })),
+    ].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')) : [];
+    return {
+      company: { name: S.settings.legal_name || '', owner: S.settings.owner_name || '', phone: S.settings.phone || '', email: S.settings.email || '', contact: S.settings.contact || '', address: S.settings.address || '', logo: S.settings.logo ? `data:image/png;base64,${S.settings.logo}` : null },
+      user: { name: S.profiles[S.me]?.name || 'You', role: S.role },
+      items, approvals,
+      activity: S.role === 'staff' ? [] : S.activity.map((a) => ({ at: a.at, who: nameOf(a.by), action: a.action, target: a.target })),
+      feedback: S.feedback.map((f) => ({ client: f.client, stars: Number(f.stars) || 0, text: f.text, at: f.at })).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')),
+      connectors: [
+        { name: 'Gmail (Email Desk)', i: '@', tone: S.mcp ? 'ok' : 'off', status: S.mcp ? 'Approved emails become drafts in your Gmail' : 'Not available in this view', action: 'Manage', link: '#connections' },
+        { name: 'WordPress (Website)', i: 'W', tone: 'hand', status: 'Publish through Claude chat or by hand', action: 'How', link: '#connections' },
+        { name: 'Social accounts (Posts)', i: 'S', tone: 'hand', status: 'You post by hand; Buffer through Claude chat', action: 'How', link: '#connections' },
+        { name: 'Video files', i: '▶', tone: 'hand', status: 'Rendered in a Claude chat, original kept', action: 'How', link: '#connections' },
+      ],
+    };
+  }
+  function homeCtx(current) {
+    const model = homeModel();
+    return {
+      model, current, staff: S.role === 'staff', canManage: manager(),
+      modules: S.role === 'staff' ? ['team'] : Object.keys(ROUTE_OF),
+      bellCount: manager() ? model.approvals.length : null,
+      routes: { home: 'home', module: (k) => ROUTE_OF[k], newTask: 'team-assign', newVideo: 'video-new', approvals: 'approvals', settings: 'settings', activity: S.role === 'staff' ? null : 'activity', connections: 'connections' },
+      go, openMenu: () => { navOpen = true; render(); },
+      searchItems: async () => model.items,
+      quick: S.role === 'staff' ? [['Settings', 'settings']] : [['People & roles', 'settings'], ['Approvals', 'approvals'], ['Activity log', 'activity'], ['Your data & export', 'settings']],
+    };
+  }
   function viewHome(main) {
-    const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
-    const out = h('div');
-    const go2 = h('button', { class: 'primary' }, 'Prepare it');
-    go2.addEventListener('click', busy(go2, () => routeCommand(box.value, out)));
+    const ctx = homeCtx('home');
+    if (manager()) {
+      const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
+      const out = h('div');
+      const go2 = h('button', { class: 'primary' }, 'Prepare it');
+      go2.addEventListener('click', busy(go2, () => routeCommand(box.value, out)));
+      ctx.commandBox = h('div', {}, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box), h('div', { class: 'row' }, go2), out);
+    }
     const week = plusDays(7);
-    const due = S.tasks.filter((t) => !['completed', 'cancelled'].includes(t.status) && (S.role !== 'staff' || t.assignee === S.me) && (!t.due || t.due <= week))
-      .sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
-    const owed = S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status)).reduce((a, d) => a + (d.total ?? 0) - (d.payments ?? []).reduce((x, p) => x + p.cents, 0), 0);
-    add(main, h('h1', {}, 'Social Desk Management'), h('p', { class: 'sub-title' }, `${S.settings.legal_name || 'Set your company details in Settings'} · ${S.role}`),
-      h('div', { class: 'card command' }, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box), h('div', { class: 'row' }, go2), out),
-      S.role === 'staff' ? null : h('div', { class: 'tiles' },
-        tile(S.docs.filter((d) => d.status === 'draft').length, 'Quote/invoice drafts'),
-        tile(S.docs.filter((d) => d.kind === 'quote' && ['issued', 'sent'].includes(d.status)).length, 'Quotes awaiting answer'),
-        tile(S.docs.filter((d) => d.kind === 'invoice' && ['issued', 'sent'].includes(d.status) && d.until < today()).length, 'Overdue invoices'),
-        tile(money(owed), 'Outstanding balance'),
-        tile(S.tasks.filter((t) => t.status === 'awaiting_approval').length + S.drafts.filter((d) => d.status === 'ready_for_review').length, 'Waiting for approval'),
-        tile(S.drafts.filter((d) => d.status === 'approved').length, 'Approved, to do')),
-      h('h2', {}, S.role === 'staff' ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(due.slice(0, 10)),
-      S.role === 'staff' ? null : [h('h2', {}, 'Recent quotes & invoices'), docTable([...S.docs].sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? '')).slice(0, 5))],
-      installBox());
+    const due = visibleTasks().filter((t) => !['completed', 'cancelled'].includes(t.status) && (!t.due || t.due <= week)).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    ctx.extra = h('section', { class: 'sd-card' }, h('div', { class: 'sd-card-head' }, h('h2', {}, S.role === 'staff' ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), h('a', { class: 'sd-link', href: '#team' }, 'All tasks')), taskTable(due.slice(0, 8)), installBox());
+    ctx.loading = !S.loaded.tasks;
+    ctx.voice = voice;
+    ctx.download = async (filename, blob) => { if (!S.dl) { toast('warn', 'Downloads are not available in this view.'); return; } await S.dl.save({ filename, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.')); };
+    ctx.saveFeedback = async (f) => { const ref = await S.db.collection('feedback').add({ ...f, at: nowIso(), by: S.me }); await log('feedback.create', ref?.id ?? null); };
+    if (['owner', 'admin'].includes(S.role)) {
+      ctx.logoHint = 'PNG, square, up to 150 KB';
+      ctx.uploadLogo = async (fl) => {
+        if (fl.type !== 'image/png' || fl.size > 150 * 1024) throw new Error('Use a PNG of 150 KB or less.');
+        const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+        await save('settings/company', { ...S.settings, logo: b64, updated: nowIso() }); await log('company.logo');
+      };
+    }
+    Home.render(main, ctx);
   }
 
   // Command routing: the local parsers first (no AI needed), Claude only when they cannot tell.
@@ -329,68 +406,39 @@
     add(main, h('h1', {}, 'Quotes & Invoices · Chat'), h('p', { class: 'sub-title' }, 'Type or speak in English or Dari. The form is filled; nothing is guessed.'),
       h('div', { class: 'card' }, h('label', { for: 'instr' }, 'Your request'), ta, voice(ta), h('div', { class: 'row' }, btn), out));
   }
-  function itemRow(it = {}) {
-    const f = {
-      description: h('input', { value: it.description ?? '', 'aria-label': 'Description' }), quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
-      unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }), discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
-      tax: h('select', { 'aria-label': 'Tax' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: it.tax === t }, t || '—'))),
-      rate: h('input', { value: it.rate ?? '', inputmode: 'decimal', 'aria-label': 'Rate %', placeholder: '%' }),
-    };
-    const tr = h('tr', {}, Object.values(f).map((x) => h('td', {}, x)), h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { const tb = tr.parentNode; tr.remove(); tb?.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    tr.read = () => Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value.trim()]));
-    return tr;
+  // ---------- the simple quote/invoice form (shared/invoice.js) ----------
+  const INV = window.SocialDeskInvoice;
+  // A saved document in the form's shape, and back. Lines keep the per-line tax fields the totals and PDF use.
+  function formDoc(d) {
+    return { kind: d.kind, client: d.client, issued: d.issued, until: d.until, notes: d.terms ?? '',
+      tax_mode: d.tax_mode ?? ((d.items ?? []).some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'),
+      lines: (d.items ?? []).map((it) => ({ description: it.description, quantity: it.quantity, unit_price: it.unit_price })) };
+  }
+  function docFrom(v) {
+    const t = INV.taxFor(S.settings.province);
+    return { kind: v.kind, client: v.client, issued: v.issued, until: v.until, tax_mode: v.tax_mode, tax_confirmed: true, place: t.province,
+      terms: v.notes || (v.kind === 'quote' ? `This quote is valid until ${v.until}.` : `Payment due by ${v.until}.`),
+      items: v.lines.map((l) => ({ description: l.description, quantity: l.quantity, unit_price: l.unit_price, discount: '0',
+        ...(v.tax_mode === 'gst_hst' ? { tax_status: 'taxable', tax: t.label, rate: t.rate } : { tax_status: 'not_collected' }) })) };
   }
   function billingEditor(main, d) {
     if (!manager()) { add(main, notice('info', 'Only managers edit quotes and invoices.')); return; }
     const pre = d ? null : JSON.parse(sessionStorage.getItem('sd-prefill') ?? 'null');
-    const s = S.settings;
-    const kind = h('select', { id: 'kind', disabled: !!d }, h('option', { value: 'quote' }, 'Quote'), h('option', { value: 'invoice' }, 'Invoice'));
-    kind.value = d?.kind ?? (pre?.kind === 'Invoice' ? 'invoice' : 'quote');
-    const F = {};
-    const fld = (k, label, val, attrs = {}) => { F[k] = attrs.textarea ? h('textarea', { id: k, value: val ?? '' }) : h('input', { id: k, value: val ?? '', ...attrs }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, label), F[k], attrs.voice ? voice(F[k]) : null); };
-    const body = h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'kind' }, 'Type'), kind),
-      fld('issued', 'Issue date *', d?.issued ?? pre?.issued ?? today(), { type: 'date' }), fld('until', 'Valid until / due *', d?.until ?? pre?.due ?? plusDays(14), { type: 'date' }),
-      fld('client_name', 'Customer name *', d?.client?.name ?? pre?.person), fld('client_address', 'Customer address *', d?.client?.address), fld('client_contact', 'Customer email/phone', d?.client?.contact ?? pre?.email?.replace(/,$/, '')),
-      fld('manual', 'Own reference (optional)', d?.manual ?? pre?.title, { placeholder: 'Automatic: QT/INV-YYYY-0001' }), fld('place', 'Place of supply', d?.place ?? s.place_of_supply), fld('delivery', 'Delivery / service period', d?.delivery));
-    const tbody = h('tbody');
-    (d?.items?.length ? d.items : [{ quantity: '1', unit_price: pre?.base ?? '' }]).forEach((it) => tbody.append(itemRow(it)));
-    const tot = h('div', { class: 'totals' });
-    const extra = h('div', { class: 'grid2' }, fld('terms', 'Scope and payment terms *', d?.terms ?? s.default_terms, { textarea: true, voice: true }), fld('pay', 'Payment instructions (invoices) *', d?.pay ?? s.payment_instructions, { textarea: true }), fld('notes', 'Internal notes', d?.notes ?? pre?.notes, { textarea: true, full: true, voice: true }));
-    const taxOk = h('input', { type: 'checkbox', id: 'taxok', checked: d?.tax_confirmed });
-    const out = h('div');
-    const read = () => ({ kind: kind.value, issued: F.issued.value, until: F.until.value, client: { name: F.client_name.value.trim(), address: F.client_address.value.trim(), contact: F.client_contact.value.trim() },
-      manual: F.manual.value.trim(), place: F.place.value.trim(), delivery: F.delivery.value.trim(), terms: F.terms.value.trim(), pay: F.pay.value.trim(), notes: F.notes.value.trim(), tax_confirmed: taxOk.checked, items: [...tbody.children].map((tr) => tr.read()) });
-    const refresh = () => {
-      for (const k of ['client_name', 'client_address', 'terms']) F[k].parentNode.classList.toggle('missing', !F[k].value.trim());
-      F.pay.parentNode.classList.toggle('missing', kind.value === 'invoice' && !F.pay.value.trim());
-      try { const t = totals(read().items, kind.value); tot.replaceChildren(h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal))), ...t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.cents)))), h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total)))); }
-      catch (e) { tot.replaceChildren(h('div', { class: 'hint' }, e.message)); }
-    };
-    const saveBtn = h('button', { class: 'primary' }, d ? 'Save changes' : 'Save draft');
-    saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      const v = read();
-      try {
-        if (!v.client.name || !v.client.address) throw new Error('Enter the customer name and address.');
-        if (v.until < v.issued) throw new Error('The due/valid-until date cannot be before the issue date.');
-        if (v.manual && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(v.manual)) throw new Error('Own reference: letters, digits, - and _ only.');
-        const t = totals(v.items, v.kind);
-        const rec = { ...v, status: 'draft', number: null, total: t.total, updated: nowIso(), created: d?.created ?? nowIso(), by: d?.by ?? S.me, payments: [] };
+    const start = d ? formDoc(d) : { kind: pre?.kind === 'Quote' ? 'quote' : 'invoice', client: { name: pre?.person ?? '', contact: (pre?.email ?? '').replace(/,$/, ''), address: '' },
+      issued: pre?.issued ?? today(), until: pre?.due ?? plusDays(14), notes: S.settings.default_terms ?? '',
+      lines: [{ description: pre?.description ?? pre?.title ?? '', quantity: '1', unit_price: pre?.base ?? '' }] };
+    const f = INV.form({ doc: start, company: S.settings, kindLocked: !!d, voice, prefilled: !!pre, saveLabel: d ? 'Save changes' : 'Save draft',
+      onCancel: () => history.back(),
+      onSave: async (v) => {
+        const rec = docFrom(v);
+        const t = totals(rec.items, rec.kind);
         const ref = d ? S.db.doc(`documents/${d.id}`) : S.db.collection('documents').doc();
-        await ref.set(rec);
+        await ref.set({ ...rec, status: 'draft', number: null, manual: '', total: t.total, updated: nowIso(), created: d?.created ?? nowIso(), by: d?.by ?? S.me, payments: [] });
         sessionStorage.removeItem('sd-prefill');
-        await log(`${v.kind}.${d ? 'update' : 'create'}`, ref.id);
+        await log(`${rec.kind}.${d ? 'update' : 'create'}`, ref.id);
         go(`billing-item--${ref.id}`);
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
-    const wrap = h('div', { class: 'card' }, body, h('h2', {}, 'Line items'),
-      h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
-      h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), tot),
-      h('p', { class: 'hint' }, s.gst_hst ? `GST/HST ${s.gst_hst} is printed from Settings.` : 'No GST/HST number in Settings. Taxable lines need it before issuing.'),
-      extra, h('label', { class: 'row', for: 'taxok' }, taxOk, 'I confirmed the tax status, rates and place of supply'), out, h('div', { class: 'row' }, saveBtn, h('button', { onclick: () => history.back() }, 'Cancel')));
-    wrap.addEventListener('input', refresh); wrap.addEventListener('change', refresh);
-    add(main, h('h1', {}, d ? 'Edit draft' : 'New quote or invoice'), pre ? notice('info', 'Filled from your request. Check every field; highlighted ones need an answer.') : null, wrap);
-    refresh();
+      } });
+    add(main, h('h1', {}, d ? `Edit ${d.kind}` : 'New invoice or quote'), f);
   }
 
   async function makePdf(d) {
@@ -437,7 +485,7 @@
     row2('Subtotal', money(t.subtotal)); t.taxes.forEach((x) => row2(x.mark, money(x.cents))); row2('Total (CAD)', money(t.total), true);
     if (d.kind === 'invoice') { row2('Payments received', money(paid)); row2('Balance due', money(t.total - paid), true); }
     y -= 10;
-    for (const [lbl, val] of [['Delivery', d.delivery], ['Terms', d.terms], ...(d.kind === 'invoice' ? [['Payment instructions', d.pay]] : [])]) {
+    for (const [lbl, val] of [['Delivery', d.delivery], ['Notes and terms', d.terms], ...(d.kind === 'invoice' ? [['Payment instructions', d.pay]] : [])]) {
       if (!val) continue;
       text(lbl, 42, 9, bold); y -= 12;
       for (const l of wrapLines(val, 520, 9)) { text(l, 42, 9); y -= 11; }
@@ -453,6 +501,26 @@
     throw new Error('Downloads are not available in this view.');
   }
 
+  // Send to customer: PDF, WhatsApp or email from the person's own device, then record the customer's answer.
+  function sendCard(d, t) {
+    const ref = S.db.doc(`documents/${d.id}`);
+    const r = d.response;
+    const answer = async (kind) => {
+      const upd = { response: { answer: kind, at: nowIso(), by: S.me, via: 'recorded by you' }, updated: nowIso() };
+      if (kind === 'accepted' && ['issued', 'sent'].includes(d.status)) upd.status = 'accepted';
+      await ref.update(upd);
+      await log(`${d.kind}.customer_${kind}`, d.id);
+    };
+    const btn = (label, kind, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, () => answer(kind))); return b; };
+    const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
+      r ? h('p', {}, `${{ accepted: 'Accepted', declined: 'Rejected', confirmed: 'Confirmed', rejected: 'Rejected' }[r.answer] ?? r.answer} — ${r.via}, ${new Date(r.at).toLocaleString('en-CA')} (${nameOf(r.by)}).`)
+        : h('p', { class: 'hint' }, 'When the customer answers, record it here. It shows in your reports.'),
+      h('div', { class: 'row' }, d.kind === 'quote' ? [btn('Customer accepted', 'accepted', 'primary'), btn('Customer rejected', 'declined')] : [btn('Customer confirmed', 'confirmed', 'primary'), btn('Customer rejected', 'rejected')]));
+    return INV.sendPanel({ kind: d.kind, link: null,
+      linkNote: h('p', { class: 'hint' }, 'This edition runs inside your own Claude account, which customers cannot open, so it cannot make a customer link. Send the PDF yourself, then record the answer below. A link the customer opens to see, sign and accept or reject is in the web edition, on its own server.'),
+      extra: h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => savePdf(d).then(() => { if (d.status === 'issued') ref.update({ status: 'sent', updated: nowIso() }).then(() => log(`${d.kind}.sent`, d.id)).catch(() => {}); }).catch((e) => toast('error', e.message)) }, 'Download PDF to send')),
+      answers });
+  }
   function billingDoc(main, id) {
     const d = S.docs.find((x) => x.id === id);
     if (!d) { add(main, notice(S.loaded.documents ? 'error' : 'info', S.loaded.documents ? 'Not found.' : 'Loading…')); return; }
@@ -463,28 +531,25 @@
     const paid = (d.payments ?? []).reduce((a, p) => a + p.cents, 0);
     const t = (() => { try { return totals(d.items, d.kind); } catch { return { subtotal: 0, tax: 0, taxes: [], total: d.total ?? 0 }; } })();
     const actions = [];
+    const problems = () => INV.issueProblems({ taxMode: d.tax_mode ?? (d.items.some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'), totalCents: t.total, client: d.client, company: S.settings });
     if (manager() && d.status === 'draft') {
       actions.push(act('Edit', async () => go(`billing-item--${d.id}--edit`)));
       actions.push(act('Preview PDF', () => savePdf(d)));
-      actions.push(act(`Issue ${d.kind}…`, async () => {
-        if (!d.tax_confirmed) throw new Error('Confirm the tax treatment in Edit before issuing.');
-        if (d.items.some((it) => it.tax_status === 'taxable') && !S.settings.gst_hst) throw new Error('Add your verified GST/HST number in Settings before charging tax.');
-        if (d.kind === 'invoice' && !d.pay) throw new Error('Add payment instructions before issuing an invoice.');
-        if (!S.settings.legal_name || !S.settings.address) throw new Error('Add your company legal name and address in Settings first.');
-        if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing locks it and gives it a number. It is not sent to anyone.`, 'Issue')) return;
+      actions.push(act(`Issue ${d.kind} and send…`, async () => {
+        const p = problems();
+        if (p.length) throw new Error(p.join(' '));
+        if (!await confirmBox(`Issue this ${d.kind}?`, `${d.client.name} · ${money(t.total)} CAD. Issuing gives it a number and locks it. Then you choose how to send it.`, 'Issue')) return;
         const number = await nextNumber(d.kind, d.issued.slice(0, 4), d.manual);
         const seller = { legal_name: S.settings.legal_name, address: S.settings.address, contact: S.settings.contact, gst_hst: S.settings.gst_hst ?? '', logo: S.settings.logo ?? null };
         await ref.update({ status: 'issued', number, issued_at: nowIso(), updated: nowIso(), snapshot: { seller } });
         await log(`${d.kind}.issue`, d.id, { number });
-        toast('ok', `Issued as ${number}.`);
+        toast('ok', `Issued as ${number}. Send it below.`);
       }, 'primary'));
     }
-    if (d.number) actions.push(act('Download PDF', () => savePdf(d)));
-    if (manager() && d.status === 'issued') actions.push(act('Mark as sent (by you)', async () => { await ref.update({ status: 'sent', updated: nowIso() }); await log(`${d.kind}.sent`, d.id); }));
-    if (manager() && d.kind === 'quote' && ['issued', 'sent'].includes(d.status)) actions.push(act('Mark accepted', async () => { await ref.update({ status: 'accepted', updated: nowIso() }); await log('quote.accepted', d.id); }));
+    if (d.number && (d.status === 'void' || !manager())) actions.push(act('Download PDF', () => savePdf(d)));
     if (manager() && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) actions.push(act('Make invoice from quote', async () => {
       const nref = S.db.collection('documents').doc();
-      await nref.set({ ...d, id: undefined, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });
+      await nref.set({ ...d, id: undefined, response: null, kind: 'invoice', status: 'draft', number: null, manual: '', issued: today(), until: plusDays(14), pay: S.settings.payment_instructions ?? '', quote_ref: `${d.number} revision 1`, payments: [], snapshot: null, updated: nowIso(), created: nowIso(), by: S.me });
       await log('invoice.from_quote', nref.id, { quote: d.number });
       go(`billing-item--${nref.id}`);
     }));
@@ -512,6 +577,7 @@
         h('div', { class: 'totals' }, h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal))), t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.cents)))),
           h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total))), d.kind === 'invoice' ? h('div', {}, h('span', {}, 'Balance'), h('span', {}, money(t.total - paid))) : null)),
       out, h('div', { class: 'row' }, actions),
+      d.number && d.status !== 'void' && manager() ? sendCard(d, t) : null,
       (d.payments ?? []).length ? h('div', { class: 'card' }, h('h2', {}, 'Payments recorded'), d.payments.map((p) => h('div', {}, `${p.on} · ${money(p.cents)} ${p.method ? `· ${p.method}` : ''}`))) : null,
       h('p', { class: 'hint' }, 'Need the full branded PDF with signature fields? Ask Claude in chat: "Social Desk: make the PDF for ' + (d.number ?? 'this draft') + '".'));
   }
@@ -546,52 +612,29 @@
     if (!list.find((p) => p.id === S.me) && S.me) list.unshift({ id: S.me, name: S.profiles[S.me]?.name || 'Me', role: S.role });
     return list;
   }
-  function parseAssign(text, members) {
-    let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
-    const out = {};
-    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
-    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
-    for (const [n, m] of members.flatMap((p) => [[p.name, p], [p.name.split(' ')[0], p]]).filter(([n]) => n && n.length > 1).sort((a, b) => b[0].length - a[0].length)) {
-      const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
-      if (re.test(rest)) { out.assignee = m.id; rest = rest.replace(re, '$1'); break; }
-    }
-    const iso = (x) => x.toLocaleDateString('en-CA');
-    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const take = (re, fn) => { const m = rest.match(re); if (m && !out.due) { const v = fn(m); if (v) { out.due = v; rest = rest.replace(m[0], ' '); } } };
-    take(/\b(?:by|before|due|until)?\s*(\d{4}-\d{2}-\d{2})\b/i, (m) => m[1]);
-    take(/\b(?:by|before|due|until|on)?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b/i, (m) => { const s2 = m[1].replace(/(\d)(st|nd|rd|th)/i, '$1'); const t = new Date(`${/\d{4}/.test(s2) ? s2 : `${s2} ${new Date().getFullYear()}`} 12:00`); return Number.isNaN(+t) ? null : iso(t); });
-    take(/\b(?:by|before|due|until)?\s*(today|tomorrow)\b|(امروز|فردا)/i, (m) => { const x = new Date(); if (/tomorrow|فردا/i.test(m[0])) x.setDate(x.getDate() + 1); return iso(x); });
-    take(new RegExp(`\\b(?:by|before|due|until|on|next)?\\s*(${days.join('|')})\\b`, 'i'), (m) => { const x = new Date(); const w = days.indexOf(m[1].toLowerCase()); do x.setDate(x.getDate() + 1); while (x.getDay() !== w); return iso(x); });
-    out.title = rest.replace(/^[\s,:;،-]*(?:please\s+)?(?:ask|tell|assign(?:\s+to)?)?[\s,:;،-]*/i, '').replace(/[\s,;،]+$/, '').replace(/\s{2,}/g, ' ').trim();
-    if (out.title) out.title = out.title[0].toUpperCase() + out.title.slice(1);
-    return out;
-  }
+  // Quick Assign: one sentence, typed or spoken, fills the form (shared/assign.js).
+  const AS = window.SocialDeskAssign;
   function teamAssign(main) {
     if (!manager()) { add(main, notice('info', 'Only managers assign tasks.')); return; }
     const ps = people();
-    const ta = h('textarea', { id: 'qa', value: takeBrief() ?? '', placeholder: 'e.g. Sara: call Harbour Home about measurements by Friday' });
-    const person = h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), ps.map((p) => h('option', { value: p.id }, `${p.name} (${p.role})`)));
-    const title = h('input', { id: 'qt' });
-    const due = h('input', { id: 'qd', type: 'date' });
-    const notes = h('textarea', { id: 'qn' });
-    const project = h('input', { id: 'qj', placeholder: 'optional' });
-    const out = h('div');
-    const fill = () => { const p = parseAssign(ta.value, ps); if (p.assignee) person.value = p.assignee; if (p.title) title.value = p.title; if (p.due) due.value = p.due; if (p.project) project.value = p.project; };
-    const saveBtn = h('button', { class: 'primary' }, 'Assign task');
-    saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      if (!person.value || !title.value.trim()) { out.replaceChildren(notice('error', 'Choose the person and write the task.')); return; }
-      const p = ps.find((x) => x.id === person.value);
-      const ref = S.db.collection('tasks').doc();
-      await ref.set({ title: title.value.trim(), notes: notes.value.trim(), project: project.value.trim() || null, assignee: p.id, assignee_name: p.name, due: due.value || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
-        history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `to ${p.name}${due.value ? `, due ${due.value}` : ''}` }] });
-      await log('task.create', ref.id);
-      go(`team-item--${ref.id}`);
-    }));
-    add(main, h('h1', {}, 'Quick Assign'), h('p', { class: 'sub-title' }, 'Type or speak who should do what and by when. Check the form, then assign.'),
-      ps.length < 2 ? notice('info', 'To assign to staff, they need access to this workspace (Settings → People). You can assign to yourself now.') : null,
-      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Instruction'), ta, voice(ta), h('div', { class: 'row' }, h('button', { onclick: fill }, 'Fill the form'))),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'qp' }, 'Person *'), person), h('div', {}, h('label', { for: 'qd' }, 'Deadline'), due), h('div', { class: 'full' }, h('label', { for: 'qt' }, 'Task *'), title), h('div', {}, h('label', { for: 'qj' }, 'Project'), project), h('div', {}), h('div', { class: 'full' }, h('label', { for: 'qn' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
-    if (ta.value) fill();
+    const meP = ps.find((x) => x.id === S.me) ?? { id: S.me, name: S.profiles[S.me]?.name || 'Me', role: S.role };
+    const f = AS.form({ people: ps, me: meP, brief: takeBrief(), voice, maxFile: FILE_MAX,
+      onAddPerson: ['owner', 'admin'].includes(S.role) ? (name) => addPersonByName(name) : null,
+      onSave: async (v) => {
+        const p = ps.find((x) => x.id === v.assignee);
+        const from = ps.find((x) => x.id === v.sender) ?? meP;
+        if (v.file) { if (v.file.size > FILE_MAX) throw new Error(`The file is too big: up to ${MB(FILE_MAX)} here. Paste a Google Drive or WhatsApp link instead.`); if (!FILE_OK(v.file.mime)) throw new Error(FILE_TEXT); }
+        const ref = S.db.collection('tasks').doc();
+        const when = `${v.due}${v.time ? ` ${v.time}` : ''}`;
+        const fileLine = v.file ? await putTaskFile(ref.id, { ...v.file, b64: await AS.toB64(v.file.file) }, S.me) : null;
+        const linkLine = v.link ? { at: nowIso(), by: S.me, kind: 'link', text: v.link } : null;
+        await ref.set({ title: v.title, notes: v.notes, project: v.project || null, from: from.id, from_name: from.name, assignee: p.id, assignee_name: p.name, due: v.due || null, due_time: v.time || null, status: 'assigned', by: S.me, created: nowIso(), updated: nowIso(),
+          history: [{ at: nowIso(), by: S.me, kind: 'assigned', text: `from ${from.name} to ${p.name}${v.due ? `, due ${when}` : ''}` }, ...(fileLine ? [fileLine] : []), ...(linkLine ? [linkLine] : [])] });
+        await log('task.create', ref.id);
+        go(`team-item--${ref.id}`);
+      } });
+    add(main, h('h1', {}, 'Quick Assign'), h('p', { class: 'sub-title' }, 'Say or type it in one sentence, in English or Dari. After assigning, copy the task link and send it to the person in any app.'),
+      ps.length < 2 ? notice('info', 'To assign to staff, they need access to this workspace (Settings → People). You can assign to yourself now.') : null, f);
   }
   function taskEdit(main, t) {
     if (!manager()) { add(main, notice('info', 'Only managers edit tasks.')); return; }
@@ -621,7 +664,25 @@
         h('div', { class: 'full' }, h('label', { for: 'en' }, 'Notes'), notes, voice(notes))), out, h('div', { class: 'row' }, saveBtn)));
   }
   // Small files on a task (photos, PDFs), kept in this workspace's database. Large files belong in your own drive.
-  const FILE_MAX = 600 * 1024;
+  // Files are kept in parts of up to PART bytes, so photos and documents up to FILE_MAX fit.
+  const FILE_MAX = 10 * 1024 * 1024;
+  const PART = 450 * 1024;
+  const MB = (n) => `${Math.round(n / 1048576 * 10) / 10} MB`;
+  const FILE_OK = (mime) => /^(image\/(png|jpeg|webp|heic)|audio\/.+|video\/(mp4|quicktime|webm|3gpp)|application\/pdf|text\/plain|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/.test(mime ?? '');
+  const FILE_TEXT = 'Attach a PDF, photo, short video (MP4, MOV), Word or Excel file, text or a voice recording. For a long video, paste a link.';
+  // Saves one file on a task and returns its history line (the caller adds it with its own update).
+  async function putTaskFile(tid, fl, by) {
+    if (fl.size > FILE_MAX) throw new Error(`Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in the message.`);
+    if (!FILE_OK(fl.mime)) throw new Error(FILE_TEXT);
+    const name = fl.name.slice(0, 120);
+    const meta = S.db.collection(`tasks/${tid}/files`).doc();
+    const step = Math.ceil(PART / 3) * 4; // base64 characters per part
+    const parts = Math.max(1, Math.ceil(fl.b64.length / step));
+    for (let i = 0; i < parts; i++) await S.db.doc(`tasks/${tid}/files/${meta.id}/parts/p${String(i).padStart(3, '0')}`).set({ i, b64: fl.b64.slice(i * step, (i + 1) * step) });
+    await meta.set({ name, mime: fl.mime, size: fl.size, parts, by, at: nowIso() });
+    await log('task.file', tid);
+    return { at: nowIso(), by, kind: 'file', text: name };
+  }
   const taskFiles = {};
   function filesOf(tid) {
     if (!taskFiles[tid]) {
@@ -630,30 +691,57 @@
     }
     return taskFiles[tid].rows;
   }
-  function teamTask(main, id) {
+  // The file's bytes: one field for older small files, or its parts.
+  async function fileBlob(tid, f) {
+    let b64 = f.b64;
+    if (!b64) {
+      const snap = await S.db.collection(`tasks/${tid}/files/${f.id}/parts`).get();
+      b64 = snap.docs.map((d) => d.data()).sort((a, b) => a.i - b.i).map((p) => p.b64).join('');
+    }
+    return new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: f.mime });
+  }
+  // One-sided delete: the file leaves this side's list ('manager' or 'receiver'); the other side keeps it.
+  // When both sides have removed it, its parts are deleted to free space.
+  async function hideTaskFile(t, f, side) {
+    const other = side === 'receiver' ? 'manager' : 'receiver';
+    const both = !!f.hidden?.[other];
+    const metaRef = S.db.doc(`tasks/${t.id}/files/${f.id}`);
+    if (both) {
+      const parts = await S.db.collection(`tasks/${t.id}/files/${f.id}/parts`).get();
+      for (const d of parts.docs) await S.db.doc(`tasks/${t.id}/files/${f.id}/parts/${d.id}`).delete();
+      await metaRef.delete();
+    } else await metaRef.update({ hidden: { ...(f.hidden ?? {}), [side]: true } });
+    await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'unfile',
+      text: `${f.name} — removed from the ${side === 'receiver' ? "receiver's" : "manager's"} list${both ? '; both sides removed it, so the file was deleted' : '; the other side still has it'}` }] });
+    await log('task.unfile', t.id);
+  }
+  // asReceiver: opened from a task link (#task-answer--<id>): always the receiver's page, whoever opens it.
+  function teamTask(main, id, asReceiver = false) {
     const t = S.tasks.find((x) => x.id === id);
-    if (!t || (S.role === 'staff' && t.assignee !== S.me)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
+    if (!t || (S.role === 'staff' && t.assignee !== S.me && !asReceiver)) { add(main, notice('info', S.loaded.tasks ? 'Not found.' : 'Loading…')); return; }
     if (location.hash.endsWith('--edit')) return taskEdit(main, t);
     const files = filesOf(t.id);
-    const file = h('input', { type: 'file', id: 'tf', accept: 'image/png,image/jpeg,application/pdf' });
+    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,image/*,audio/*' });
     const attach = h('button', {}, 'Attach file');
     attach.addEventListener('click', busy(attach, async () => {
       const fl = file.files[0]; if (!fl) return;
-      if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${FILE_MAX / 1024} KB. Share larger files by link in a message.`); return; }
-      if (!['image/png', 'image/jpeg', 'application/pdf'].includes(fl.type)) { toast('error', 'Attach a PNG, JPEG or PDF.'); return; }
+      if (fl.size > FILE_MAX) { toast('error', `Files here can be up to ${MB(FILE_MAX)}. Share larger files by link in a message.`); return; }
+      if (!FILE_OK(fl.type)) { toast('error', FILE_TEXT); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
       try {
-        await S.db.collection(`tasks/${t.id}/files`).add({ name: fl.name.slice(0, 120), mime: fl.type, size: fl.size, b64, by: S.me, at: nowIso() });
-        await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'file', text: fl.name.slice(0, 120) }] });
-        await log('task.file', t.id);
+        const line = await putTaskFile(t.id, { name: fl.name, mime: fl.type, size: fl.size, b64 }, S.me);
+        await S.db.doc(`tasks/${t.id}`).update({ updated: nowIso(), history: [...(t.history ?? []), line] });
       } catch (e) { toast('error', `The file could not be saved: ${e.message ?? e.code}`); }
     }));
     const getFile = async (f) => {
-      const blob = new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: f.mime });
+      const blob = await fileBlob(t.id, f);
       if (S.dl) await S.dl.save({ filename: f.name, data: blob }).catch((e) => toast('error', e.message ?? 'Download refused.'));
       else toast('warn', 'Downloads are not available in this view.');
     };
-    const mine = t.assignee === S.me;
+    const mine = t.assignee === S.me || (asReceiver && S.role !== 'viewer');
+    // Answers from the task link are recorded as the receiver's (and who pressed the button, if someone else).
+    const actor = asReceiver ? t.assignee : S.me;
+    const via = asReceiver && S.me !== t.assignee ? S.me : null;
     const ref = S.db.doc(`tasks/${t.id}`);
     const out = h('div');
     const move = (label, to, kind, ask, cls) => { const b = h('button', { class: cls ?? '' }, label); b.addEventListener('click', busy(b, async () => {
@@ -662,41 +750,115 @@
       await ref.update({ status: to, updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind, text }] });
       await log(`task.${kind}`, t.id);
     })); return b; };
+    // The receiver's answer: one choice and a message (typed or spoken), like the web edition's task link page.
+    const answerCard = mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? (() => {
+      const choice = h('div', { class: 'choices-app' }, AS.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
+      const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
+      const o = h('div');
+      const att = AS.attachBox({ id: 'ans_file', max: FILE_MAX, maxVideo: FILE_MAX, link: true });
+      const sendA = h('button', { class: 'primary' }, 'Send my answer');
+      sendA.addEventListener('click', busy(sendA, async () => {
+        const v = choice.querySelector('input:checked')?.value;
+        const msgText = text.value.trim();
+        if (['partial', 'failed'].includes(v) && !msgText) { o.replaceChildren(notice('error', 'Please write or say what was done and what is left, or why.')); text.focus(); return; }
+        let fl = null; let link = '';
+        try { link = att.link(); fl = await att.pick(); if (fl) fl = { ...fl, b64: await AS.toB64(fl.file) }; } catch (e) { o.replaceChildren(notice('error', e.message)); return; }
+        if (v === 'comment' && !msgText && !fl && !link) { o.replaceChildren(notice('error', 'Write or say your comment, attach a file or paste a link.')); return; }
+        const kind = { done: 'submit', partial: 'partial', failed: 'failed', comment: 'message' }[v];
+        const status = v === 'done' ? 'awaiting_approval' : v === 'comment' ? t.status : 'in_progress';
+        const lines = [];
+        if (fl) {
+          try { lines.push({ ...(await putTaskFile(t.id, fl, actor)), ...(via ? { via } : {}) }); } catch (e) { o.replaceChildren(notice('error', `Not sent yet: ${e.message}`)); return; }
+        }
+        if (link) lines.push({ at: nowIso(), by: actor, ...(via ? { via } : {}), kind: 'link', text: link });
+        if (!(v === 'comment' && !msgText)) lines.unshift({ at: nowIso(), by: actor, ...(via ? { via } : {}), kind, text: msgText });
+        await ref.update({ status, updated: nowIso(), history: [...(t.history ?? []), ...lines] });
+        if (!['file', 'link'].includes(lines[0]?.kind)) await log(`task.${kind}`, t.id);
+        toast('ok', 'Your answer was sent.');
+      }));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text), att, o, h('div', { class: 'row' }, sendA));
+    })() : null;
     const msg = h('textarea', { id: 'tm', placeholder: 'Update or question' });
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { if (!msg.value.trim()) return; await ref.update({ updated: nowIso(), history: [...(t.history ?? []), { at: nowIso(), by: S.me, kind: 'message', text: msg.value.trim() }] }); }));
+    const fromName = t.from_name || nameOf(t.from ?? t.by);
+    // Files and links this side still sees. Delete is one-sided.
+    const side = !manager() || asReceiver ? 'receiver' : 'manager';
+    const mineFiles = (files ?? []).filter((f) => !f.hidden?.[side]);
+    const links = (t.history ?? []).filter((e) => e.kind === 'link' && /^https:\/\//.test(e.text ?? ''));
+    const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+    const play = (f, tag) => h('button', { onclick: async (e) => { const btn = e.target; const a = h(tag, { controls: true, playsinline: true, src: URL.createObjectURL(await fileBlob(t.id, f)), style: 'max-width:100%;max-height:360px' }); btn.replaceWith(a); a.play().catch(() => {}); } }, '▶ Play');
+    const del = (f) => h('button', { class: 'danger', onclick: async (e) => {
+      const ok = await dialog({ title: 'Delete from my list?', body: `"${f.name}" will be removed from your list only. The other side keeps their copy.`, ok: 'Delete from my list', danger: true });
+      if (!ok) return; e.target.disabled = true;
+      try { await hideTaskFile(t, f, side); } catch (err) { e.target.disabled = false; toast('error', `Not removed: ${err.message ?? err.code}`); }
+    } }, 'Delete');
+    const filesCard = mineFiles.length || links.length ? h('div', { class: 'card' }, h('h2', {}, 'Files and links'),
+      mineFiles.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${size(f.size)} · ${nameOf(f.by)}`),
+        f.mime?.startsWith('audio/') ? play(f, 'audio') : f.mime?.startsWith('video/') ? play(f, 'video') : null, h('button', { onclick: () => getFile(f) }, 'Download'), del(f))),
+      links.map((e) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text), ` · link from ${e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)}`))),
+      h('p', { class: 'hint' }, 'Delete removes a file from your list only. The other side keeps it; when both sides have removed it, it is deleted to free space.')) : null;
+    const who = (e) => (e.by === t.assignee ? t.assignee_name || nameOf(e.by) : nameOf(e.by)) + (e.via ? ` (entered by ${nameOf(e.via)})` : '');
+    const historyCard = h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${who(e)} · ${AS.OUTCOME[e.kind] ?? e.kind}${e.text ? `: ${e.text}` : ''}`)));
+    if (!manager() || asReceiver) {
+      // The receiver sees the task alone: who it is from, what to do, by when, and how to answer.
+      document.body.classList.add('rcv-mode');
+      add(main, h('div', { class: 'rcv-wrap' }, h('p', { class: 'muted' }, `Task from ${fromName} · ${S.settings.legal_name ?? ''}`),
+        h('h1', {}, t.title, ' ', h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
+        h('div', { class: 'rcv-facts' }, h('div', {}, h('h3', {}, 'From'), fromName), h('div', {}, h('h3', {}, 'To'), t.assignee_name || nameOf(t.assignee)),
+          h('div', {}, h('h3', {}, 'Deadline'), t.due ? `${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : 'No deadline')),
+        t.project ? h('p', {}, h('strong', {}, 'Project: '), t.project) : null,
+        t.notes ? h('div', { class: 'card' }, h('h2', {}, 'Instructions'), h('div', { class: 'article-body' }, t.notes)) : null,
+        out, answerCard,
+        !answerCard && mine && S.role !== 'viewer' && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'card' }, h('h2', {}, 'Attach a file'), h('label', { for: 'tf' }, `Document, photo or voice recording (optional, up to ${MB(FILE_MAX)})`), h('div', { class: 'row' }, file, attach)) : null,
+        filesCard, historyCard,
+        asReceiver && manager() ? h('p', { class: 'hint' }, 'You are seeing the receiver\'s page. ', h('a', { href: `#team-item--${t.id}` }, 'Back to the manager\'s view')) : h('p', { class: 'hint' }, h('a', { href: '#team' }, 'All my tasks'))));
+      return;
+    }
     add(main, h('a', { href: '#team' }, '← Tasks'), h('h1', {}, `${t.title} `, h('span', { class: `badge ${T_BADGE[t.status]}` }, T_LABEL[t.status])),
-      h('p', { class: 'sub-title' }, `For ${t.assignee_name || nameOf(t.assignee)} · from ${nameOf(t.by)}${t.due ? ` · deadline ${t.due}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`), t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
+      h('p', { class: 'sub-title' }, `From ${fromName} to ${t.assignee_name || nameOf(t.assignee)}${t.due ? ` · deadline ${t.due}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · project ${t.project}` : ''}`),
+      manager() && !['completed', 'cancelled'].includes(t.status) ? AS.linkCard({ title: `Send to ${t.assignee_name || nameOf(t.assignee)}`, link: S.settings.app_url ? `${S.settings.app_url.replace(/#.*$/, '')}#task-answer--${t.id}` : null,
+        hint: 'The link opens the receiver\'s page: the task alone, with Done, Partly done, Could not do it or a comment, and a message. The answer comes back here, on Home and in Reports. It opens for people who can open this app (shared with them as Contributor).',
+        noLink: h('p', { class: 'hint' }, 'To make task links, paste this app\'s own link once in Settings → "Link to this app" (from the Share menu: Copy link).') }) : null,
+      answerCard, t.notes ? h('div', { class: 'card' }, t.notes) : null, out,
       h('div', { class: 'row' },
-        mine && ['assigned', 'returned'].includes(t.status) ? move('Start', 'in_progress', 'start') : null,
-        mine && ['assigned', 'in_progress', 'returned'].includes(t.status) ? move('Send for approval', 'awaiting_approval', 'submit', { label: 'What did you do?' }, 'primary') : null,
         manager() && t.status === 'awaiting_approval' ? move('Approve', 'completed', 'approve', null, 'primary') : null,
         manager() && ['awaiting_approval', 'completed'].includes(t.status) ? move('Return with changes', 'returned', 'return', { label: 'What needs to change?', required: true }) : null,
         manager() && !['completed', 'cancelled'].includes(t.status) ? move('Cancel task', 'cancelled', 'cancel', null, 'danger') : null),
       manager() && !['completed', 'cancelled'].includes(t.status) ? h('div', { class: 'row' }, h('button', { onclick: () => go(`team-item--${t.id}--edit`) }, 'Edit task')) : null,
       S.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'tm' }, 'Message — type or speak'), msg, voice(msg), h('div', { class: 'row' }, send),
-        h('label', { for: 'tf' }, `Attach a photo or PDF (up to ${FILE_MAX / 1024} KB)`), h('div', { class: 'row' }, file, attach)) : null,
-      files?.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), files.map((f) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, `${f.name} · ${Math.ceil(f.size / 1024)} KB · ${nameOf(f.by)}`), h('button', { onclick: () => getFile(f) }, 'Download')))) : null,
-      h('div', { class: 'card' }, h('h2', {}, 'History'), (t.history ?? []).map((e) => h('div', { class: 'hint' }, `${new Date(e.at).toLocaleString('en-CA')} · ${nameOf(e.by)} · ${e.kind}${e.text ? `: ${e.text}` : ''}`))));
+        h('label', { for: 'tf' }, `Attach a document, photo or voice note (optional, up to ${MB(FILE_MAX)})`), h('div', { class: 'row' }, file, attach)) : null,
+      filesCard,
+      historyCard);
   }
+  // Team report: tasks only, for today, this week, this month, this year or chosen dates (Home and Reports are separate).
+  let reportKind = 'week'; let reportDates = null;
   function teamReport(main) {
-    if (!manager()) { add(main, notice('info', 'Only managers see the report.')); return; }
-    const from = h('input', { type: 'date', id: 'rf', value: plusDays(-6) });
-    const to = h('input', { type: 'date', id: 'rt', value: today() });
+    if (!manager()) { add(main, notice('info', 'Only managers see the team report.')); return; }
     const box = h('div');
-    const draw = () => {
-      const inR = (iso) => iso && iso.slice(0, 10) >= from.value && iso.slice(0, 10) <= to.value;
+    const draw = (p) => {
+      reportKind = p.kind; reportDates = { from: p.from, to: p.to };
+      const inR = (iso) => iso && iso.slice(0, 10) >= p.from && iso.slice(0, 10) <= p.to;
       const ev = S.tasks.flatMap((t) => (t.history ?? []).map((e) => ({ ...e, t })));
-      const inv = S.docs.filter((d) => d.kind === 'invoice' && d.status !== 'void' && inR(d.issued_at));
-      const pays = S.docs.flatMap((d) => d.payments ?? []).filter((p) => p.on >= from.value && p.on <= to.value);
-      box.replaceChildren(h('div', { class: 'tiles' }, tile(ev.filter((e) => e.kind === 'assigned' && inR(e.at)).length, 'Tasks assigned'), tile(ev.filter((e) => e.kind === 'approve' && inR(e.at)).length, 'Tasks completed'),
-        tile(ev.filter((e) => e.kind === 'return' && inR(e.at)).length, 'Returned'), tile(S.tasks.filter((t) => t.due && t.due < today() && !['completed', 'cancelled'].includes(t.status)).length, 'Overdue now'),
-        tile(inv.length, 'Invoices issued'), tile(money(inv.reduce((a, d) => a + (d.total ?? 0), 0)), 'Invoiced'), tile(money(pays.reduce((a, p) => a + p.cents, 0)), 'Payments recorded')),
-      h('p', { class: 'hint' }, 'Counts come only from records in this workspace. Payments are those recorded by hand.'));
+      const n = (kind) => ev.filter((e) => e.kind === kind && inR(e.at));
+      const open = (t) => !['completed', 'cancelled'].includes(t.status);
+      const late = (t) => open(t) && t.due && t.due < today();
+      const people = [...new Set(S.tasks.map((t) => t.assignee))];
+      const rows = people.map((pid) => {
+        const mine = (list) => list.filter((e) => e.t.assignee === pid).length;
+        const ts = S.tasks.filter((t) => t.assignee === pid);
+        return { name: ts[0]?.assignee_name || nameOf(pid), assigned: mine(n('assigned')), completed: mine(n('approve')), partly: mine(n('partial')), could: mine(n('failed')), open: ts.filter(open).length, overdue: ts.filter(late).length };
+      }).filter((r) => r.assigned || r.completed || r.partly || r.could || r.open);
+      box.replaceChildren(
+        h('div', { class: 'tiles' }, tile(n('assigned').length, 'Tasks assigned'), tile(n('approve').length, 'Tasks completed'), tile(n('return').length, 'Returned'),
+          tile(n('partial').length, 'Reported partly done'), tile(n('failed').length, 'Could not be done'), tile(S.tasks.filter(late).length, 'Overdue now')),
+        h('h2', {}, 'By person'), rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Partly done', 'Could not', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.name), ...[r.assigned, r.completed, r.partly, r.could, r.open, r.overdue].map((v) => h('td', { class: 'num' }, String(v))))))) : h('p', { class: 'hint' }, 'No tasks in this period.'),
+        h('p', { class: 'hint' }, 'Counts come only from tasks recorded in this workspace. "Open now" and "Overdue now" are today\'s numbers, whatever the period.'));
     };
-    from.addEventListener('change', draw); to.addEventListener('change', draw);
-    add(main, h('h1', {}, 'Weekly report'), h('div', { class: 'card row' }, h('div', {}, h('label', { for: 'rf' }, 'From'), from), h('div', {}, h('label', { for: 'rt' }, 'To'), to)), box);
-    draw();
+    const bar = AS.periodBar({ id: 'rp', start: reportKind, dates: reportDates, onChange: draw });
+    add(main, h('h1', {}, 'Team report'), h('p', { class: 'sub-title' }, 'Team Work Center only: tasks assigned, done, returned, partly done and not done, for the period you choose.'), bar, box);
+    bar.start();
   }
 
   // ---------- Website, Email, Posts, Marketplace, Video: one approval workflow ----------
@@ -854,7 +1016,7 @@
         `Thanks for your offer. The price is ${x.price ? `$${x.price}` : 'as listed'}. Let me check and get back to you.`,
         `Great, which day and time works for you to pick it up?${x.pickup ? ` It is at: ${x.pickup}.` : ''}`,
         x.delivery ? `Delivery: ${x.delivery}. Would you like that?` : 'Sorry, this item is pickup only.',
-      ].map((t) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, t), h('button', { onclick: () => navigator.clipboard?.writeText(t).catch(() => {}) }, 'Copy')))) : null);
+      ].map((t) => h('div', { class: 'row tpl-row' }, h('span', { class: 'spacer' }, t), h('button', { onclick: () => navigator.clipboard?.writeText(t).catch(() => {}) }, 'Copy')))) : null);
   }
   function postPlan(main) {
     if (!manager()) { add(main, notice('info', 'Only managers plan posts.')); return; }
@@ -915,28 +1077,54 @@
         row('Buffer (Posts)', false, 'Through Claude chat', 'Connect Buffer in your Claude; then ask Claude in chat to queue the approved posts. Until then you post by hand.'),
         row('Video files', false, 'Through Claude chat', 'Attach the video in a Claude chat with the approved cut list; Claude renders the MP4 and keeps your original.'))));
   }
+  // Company profile: only the company name is required. Phone and email are also printed on quotes and invoices.
+  const EMAIL_RE = /[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/;
+  // A team member by name only: they get tasks and task notes, and you record their answers.
+  // (To open the app themselves they need access to it: Share → Contributor, inside your Claude organization.)
+  async function addPersonByName(name, role = 'staff') {
+    const n = String(name ?? '').replace(/\s+/g, ' ').trim();
+    if (!n || n.length > 80) throw new Error('Type the person\'s name.');
+    const dup = Object.values(S.members).find((m) => (m.name ?? '').toLowerCase() === n.toLowerCase());
+    if (dup) throw new Error(`${n} is already in your team.`);
+    const ref = S.db.collection('members').doc();
+    await ref.set({ name: n, role, added: nowIso(), by_name_only: true });
+    await log('member.add', ref.id);
+    S.members = { ...S.members, [ref.id]: { id: ref.id, name: n, role, by_name_only: true } };
+    return { id: ref.id, name: n, role };
+  }
+  function addByNameRow() {
+    const nm = h('input', { id: 'pn', placeholder: 'e.g. Farshid Reshad', autocomplete: 'off' });
+    const role = h('select', { id: 'pr', 'aria-label': 'Role' }, ['staff', 'manager', 'viewer'].map((r) => h('option', { value: r }, r)));
+    const msg = h('span', { class: 'hint', role: 'status' });
+    const b = h('button', { class: 'primary' }, 'Add person');
+    b.addEventListener('click', busy(b, async () => { try { const p = await addPersonByName(nm.value, role.value); nm.value = ''; msg.textContent = `${p.name} was added. You can now assign tasks to them.`; } catch (e) { msg.textContent = e.message; } }));
+    return h('div', {}, h('label', { for: 'pn' }, 'Add a person by name'), h('div', { class: 'row' }, h('div', { class: 'spacer' }, nm), role, b), msg);
+  }
   function viewSettings(main) {
     const admin = ['owner', 'admin'].includes(S.role);
     const s = S.settings;
+    const split = !s.phone && !s.email && s.contact ? { email: s.contact.match(EMAIL_RE)?.[0] ?? '', phone: s.contact.replace(EMAIL_RE, '').replace(/^[\s·,;]+|[\s·,;]+$/g, '') } : {};
     const F = {};
-    const f = (k, l, area) => { F[k] = area ? h('textarea', { id: k, value: s[k] ?? '', disabled: !admin }) : h('input', { id: k, value: s[k] ?? '', disabled: !admin }); return h('div', {}, h('label', { for: k }, l), F[k]); };
+    const f = (k, l, o = {}) => { F[k] = h('input', { id: `p_${k}`, value: s[k] || split[k] || '', disabled: !admin, type: o.type ?? 'text', autocomplete: o.ac ?? 'off' }); return h('div', { class: o.full ? 'full' : '' }, h('label', { for: `p_${k}` }, l), F[k]); };
     const out = h('div');
-    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save company details');
+    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save company profile');
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
-      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.trim()]));
-      v.gst_hst = v.gst_hst.replace(/\s/g, '').toUpperCase();
-      if (v.gst_hst && !/^\d{9}(RT\d{4})?$/.test(v.gst_hst)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
-      await save('settings/company', { ...s, ...v, updated: nowIso() }); await log('settings.update');
-      out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.'));
+      const v = Object.fromEntries(Object.entries(F).map(([k, el]) => [k, el.value.replace(/\s+/g, ' ').trim()]));
+      if (!v.legal_name) { out.replaceChildren(notice('error', 'Enter the company name.')); F.legal_name.focus(); return; }
+      if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) { out.replaceChildren(notice('error', 'Email: use an address like office@example.com.')); return; }
+      if (v.phone && !/^[0-9+().\s-]{3,40}$/.test(v.phone)) { out.replaceChildren(notice('error', 'Phone: digits, spaces, + ( ) - only.')); return; }
+      if (v.app_url && !/^https:\/\/claude\.ai\/\S+$/.test(v.app_url)) { out.replaceChildren(notice('error', 'Link to this app: paste the https://claude.ai/… link from the Share menu.')); return; }
+      await save('settings/company', { ...s, ...v, contact: [v.phone, v.email].filter(Boolean).join(' · '), updated: nowIso() }); await log('settings.update');
+      out.replaceChildren(notice('ok', 'Saved.'));
     }));
-    const logo = h('input', { type: 'file', id: 'lg', accept: 'image/png' });
-    const logoBtn = h('button', {}, 'Use this logo');
-    logoBtn.addEventListener('click', busy(logoBtn, async () => {
+    const logo = h('input', { type: 'file', id: 'p_logo', accept: 'image/png' });
+    const lo = h('div');
+    logo.addEventListener('change', async () => {
       const fl = logo.files[0]; if (!fl) return;
-      if (fl.size > 150 * 1024) { out.replaceChildren(notice('error', 'Use a PNG of 150 KB or less.')); return; }
+      if (fl.type !== 'image/png' || fl.size > 150 * 1024) { lo.replaceChildren(notice('error', 'Use a PNG of 150 KB or less.')); return; }
       const b64 = await new Promise((r) => { const rd = new FileReader(); rd.onload = () => r(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
-      await save('settings/company', { ...s, logo: b64, updated: nowIso() }); out.replaceChildren(notice('ok', 'Logo saved for new documents.'));
-    }));
+      await save('settings/company', { ...S.settings, logo: b64, updated: nowIso() }); await log('company.logo');
+    });
     const memberRows = Object.entries(S.members).map(([id, mm]) => {
       const sel = h('select', { 'aria-label': 'Role', disabled: !admin }, ['admin', 'manager', 'staff', 'viewer'].map((r) => h('option', { value: r, selected: mm.role === r }, r)));
       sel.addEventListener('change', async () => { await save(`members/${id}`, { ...mm, role: sel.value }); await log('member.role', id, { role: sel.value }); });
@@ -949,14 +1137,41 @@
       try { const r = await S.user.search(pick.value); hits.replaceChildren(...(r ?? []).slice(0, 6).map((p) => h('button', { class: 'chip', onclick: async () => { await save(`members/${p.id}`, { name: p.name || '', role: 'staff', added: nowIso() }); await log('member.add', p.id); hits.replaceChildren(); pick.value = ''; } }, p.name || 'Colleague'))); } catch { /* search optional */ }
     });
     add(main, h('h1', {}, 'Settings'),
-      h('div', { class: 'card' }, h('h2', {}, 'Company details (printed on quotes and invoices)'), h('div', { class: 'grid2' }, f('legal_name', 'Legal name *'), f('address', 'Address *'), f('contact', 'Email / phone'), f('gst_hst', 'GST/HST registration (verified)'),
-        f('place_of_supply', 'Usual place of supply'), f('default_terms', 'Default terms', true), f('payment_instructions', 'Default payment instructions', true)), out, h('div', { class: 'row' }, saveBtn)),
-      admin ? h('div', { class: 'card' }, h('h2', {}, 'Logo'), s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Current logo', height: '50' }) : h('p', { class: 'hint' }, 'No logo yet.'), h('div', { class: 'row' }, logo, logoBtn)) : null,
+      h('div', { class: 'card' }, h('h2', {}, 'Company profile'), h('p', { class: 'hint' }, 'Only the company name is required.'),
+        h('div', { class: 'row profile-logo-row' }, h('div', { class: 'profile-logo' }, s.logo ? h('img', { src: `data:image/png;base64,${s.logo}`, alt: 'Company logo' }) : h('span', { class: 'hint' }, 'No logo')),
+          admin ? h('div', {}, h('label', { for: 'p_logo' }, 'Logo (PNG, up to 150 KB)'), logo, lo) : null),
+        h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
+          f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' }), f('app_url', 'Link to this app (Share → Copy link), used for task links', { full: true })), out, h('div', { class: 'row' }, saveBtn)),
       h('div', { class: 'card' }, h('h2', {}, 'People'), h('p', { class: 'hint' }, 'Share this page with colleagues in your Claude organization (Share button, as Contributor), then give them a role here. Staff see only their own tasks in this app. People outside your Claude organization cannot use voice, Claude help or Gmail here.'),
-        memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'), admin && S.user?.search ? [h('label', { for: 'pk' }, 'Add a person'), pick, hits] : null),
-      admin ? numberingCard() : null,
+        memberRows.length ? h('table', {}, h('tbody', {}, memberRows)) : h('p', { class: 'hint' }, 'Only you so far.'),
+        admin ? addByNameRow() : null,
+        admin && S.user?.search ? [h('label', { for: 'pk' }, 'Or find a colleague in your Claude organization'), pick, hits] : null),
       h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Everything is stored in this page\'s database in your own Claude account. Download every quote, invoice, payment, task, draft and setting as JSON.'),
         S.role === 'owner' ? h('div', { class: 'row' }, exportBtn()) : null));
+  }
+  // Quotes & Invoices → Invoice settings: what only quotes and invoices need (tax number, terms, numbering).
+  function billingSettings(main) {
+    const admin = ['owner', 'admin'].includes(S.role);
+    const s = S.settings;
+    const gst = h('input', { id: 'gst_hst', value: s.gst_hst ?? '', disabled: !admin, placeholder: '9 digits, or 123456789RT0001' });
+    const prov = h('select', { id: 'province', disabled: !admin }, Object.entries(INV.PROVINCES).map(([k, [name, lbl, rate]]) => h('option', { value: k, selected: (s.province ?? 'ON') === k }, `${name} — ${lbl} ${rate}%`)));
+    const terms = h('textarea', { id: 'default_terms', value: s.default_terms ?? '', disabled: !admin, placeholder: 'e.g. Pay by e-Transfer to billing@yourcompany.ca within 14 days.' });
+    const out = h('div');
+    const saveBtn = h('button', { class: 'primary', disabled: !admin }, 'Save invoice settings');
+    saveBtn.addEventListener('click', busy(saveBtn, async () => {
+      const g = gst.value.replace(/\s/g, '').toUpperCase();
+      if (g && !/^\d{9}(RT\d{4})?$/.test(g)) { out.replaceChildren(notice('error', 'GST/HST: 9 digits or the full RT number.')); return; }
+      await save('settings/company', { ...S.settings, gst_hst: g, province: prov.value, default_terms: terms.value.trim(), updated: nowIso() }); await log('settings.update');
+      out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.'));
+    }));
+    add(main, h('a', { href: '#billing' }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
+      h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'province' }, 'Your province (sets the GST/HST rate)'), prov),
+        h('div', {}, h('label', { for: 'gst_hst' }, 'GST/HST number — only if you are registered'), gst),
+        h('div', { class: 'full' }, h('label', { for: 'default_terms' }, 'Default notes and payment terms (printed; you can change them on each document)'), terms)),
+        h('p', { class: 'hint' }, 'Not registered for GST/HST? Leave the number empty: your documents are made without tax.'), out, h('div', { class: 'row' }, saveBtn)),
+      admin ? numberingCard() : null);
   }
   function exportBtn() {
     const b = h('button', {}, 'Export company data');
@@ -1064,5 +1279,6 @@
     listen('tasks', S.db.collection('tasks'), (rows) => { S.tasks = rows; resolveNames(rows.flatMap((t) => (t.history ?? []).map((e) => e.by))).then(render); });
     listen('drafts', S.db.collection('drafts'), (rows) => { S.drafts = rows; });
     listen('activity', S.db.collection('activity').orderBy('at', 'desc').limit(200), (rows) => { S.activity = rows; resolveNames(rows.map((a) => a.by)); });
+    listen('feedback', S.db.collection('feedback'), (rows) => { S.feedback = rows; });
   })();
 }

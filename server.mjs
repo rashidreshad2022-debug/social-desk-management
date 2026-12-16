@@ -11,12 +11,17 @@ import * as drafts from './lib/drafts.mjs';
 import * as video from './lib/video.mjs';
 import * as ai from './lib/ai.mjs';
 import * as gmail from './lib/gmail.mjs';
+import * as home from './lib/home.mjs';
+import * as share from './lib/share.mjs';
+import * as tasklink from './lib/tasklink.mjs';
+import { publicPage, taskPage, readForm } from './lib/public-page.mjs';
 import { createReadStream } from 'node:fs';
 import { stat as fstat } from 'node:fs/promises';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/voice.js': 'voice.js',
-  '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg' };
+  '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon.svg': 'icon.svg',
+  '/home.js': 'home.js', '/home.css': 'home.css', '/invoice.js': 'invoice.js', '/assign.js': 'assign.js', '/share.css': 'share.css', '/task-reply.js': 'task-reply.js' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -30,6 +35,13 @@ const MODULES = [
   { key: 'video', name: 'Video Editing', state: 'live', phase: 3, note: 'Upload, pause cuts, render. Filler-word detection not included yet.' },
 ];
 
+// Browsers send "Origin: null" when the page's referrer policy is no-referrer; that is not another site.
+function crossSite(req) {
+  const o = req.headers.origin;
+  if (!o || o === 'null') return false;
+  try { return new URL(o).host !== req.headers.host; } catch { return true; }
+}
+
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -37,6 +49,40 @@ class HttpError extends Error {
 function cookies(req) {
   return Object.fromEntries((req.headers.cookie ?? '').split(';').map((c) => c.trim().split('=')).filter((p) => p.length === 2));
 }
+
+// Sends a stored task file; supports Range so phones (Safari) can play videos and seek.
+function sendStored(req, res, f, disposition) {
+  const buf = Buffer.from(f.bytes);
+  const head = { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes', 'Content-Disposition': `${disposition}; filename="${f.name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}` };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, buf.length - Number(m[2]));
+    let end = m[1] && m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+    if (start > end || start >= buf.length) { res.writeHead(416, { 'Content-Range': `bytes */${buf.length}` }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${buf.length}`, 'Content-Length': end - start + 1 });
+    return res.end(buf.subarray(start, end + 1));
+  }
+  res.writeHead(200, { ...head, 'Content-Length': buf.length });
+  return res.end(buf);
+}
+
+// A file sent as it is (not inside JSON): used for short videos and large photos.
+async function rawBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, 'The file is too big. Videos can be up to 100 MB; for a longer video paste a link instead.');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+const rawFile = async (req) => {
+  let name = '';
+  try { name = decodeURIComponent(String(req.headers['x-file-name'] ?? '')); } catch { name = ''; }
+  return { name, mime: String(req.headers['content-type'] ?? ''), bytes: await rawBody(req, 101 * 1024 * 1024) };
+};
+const isRaw = (req) => req.method === 'POST' && !String(req.headers['content-type'] ?? '').startsWith('application/json') && !!req.headers['x-file-name'];
 
 async function body(req, limit) {
   const chunks = [];
@@ -54,11 +100,15 @@ async function body(req, limit) {
 export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL } = {}) {
   const db = openDb(dbFile);
   db.exec(team.TEAM_SCHEMA);
+  team.migrateTeam(db);
+  db.exec(tasklink.TASKLINK_SCHEMA);
   db.exec(website.WEBSITE_SCHEMA);
   website.migrateWebsite(db);
   db.exec(drafts.DRAFTS_SCHEMA);
   db.exec(video.VIDEO_SCHEMA);
   db.exec(gmail.GMAIL_SCHEMA);
+  db.exec(home.HOME_SCHEMA);
+  db.exec(share.SHARE_SCHEMA);
   video.markInterrupted(db);
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -71,6 +121,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
   function companyView(c, role) {
     return {
       id: c.id, role, legal_name: c.legal_name, trading_name: c.trading_name, address: c.address, contact: c.contact,
+      owner_name: c.owner_name, phone: c.phone, email: c.email, province: c.province || 'ON',
       gst_hst: c.gst_hst, pst: c.pst, qst: c.qst, rst: c.rst, place_of_supply: c.place_of_supply,
       default_terms: c.default_terms, payment_instructions: c.payment_instructions, timezone: c.timezone,
       has_logo: !!c.logo_png, logo_position: c.logo_position,
@@ -91,13 +142,81 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       return res.end(await readFile(new URL(file, PUBLIC)));
     }
     if (path === '/healthz') return send(200, { ok: true });
+    // ---- Task page for the person a task is assigned to (no sign-in; the link is the key) ----
+    const tl = path.match(/^\/t\/([A-Za-z0-9_-]{20,64})(?:\/files(?:\/([0-9a-f-]{36})(\/hide)?)?)?$/);
+    if (tl) {
+      const page = (status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }); res.end(html); };
+      const found = tasklink.byToken(db, tl[1]);
+      if (!found || !licenceActive(found.company)) return page(404, taskPage(null));
+      if (path.includes('/files')) {
+        const [, , fileId, hide] = tl;
+        if (!fileId && isRaw(req)) {
+          if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+          try { tasklink.uploadFile(db, found, await rawFile(req)); } catch (e) { if (!e.status || e.status >= 500) throw e; return send(e.status, { error: e.message }); }
+          return send(201, { ok: true });
+        }
+        if (fileId && !hide && req.method === 'GET') {
+          const f = tasklink.getFile(db, found, fileId);
+          if (!f) throw new HttpError(404, 'Not found.');
+          return sendStored(req, res, f, /^(image|video|audio)\/|pdf$/.test(f.mime) ? 'inline' : 'attachment');
+        }
+        if (fileId && hide && req.method === 'POST') {
+          if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+          await readForm(req);
+          try { tasklink.hideFile(db, found, fileId); } catch (e) { if (!e.status || e.status >= 500) throw e; return page(e.status, taskPage(tasklink.byToken(db, tl[1]), e.message)); }
+          res.writeHead(303, { Location: `/t/${tl[1]}?removed=1`, 'Cache-Control': 'no-store' });
+          return res.end();
+        }
+        throw new HttpError(404, 'Not found.');
+      }
+      if (req.method === 'POST') {
+        if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+        let problem = null;
+        try { tasklink.reply(db, found, await readForm(req, 48_000_000)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
+        if (problem) return page(400, taskPage(tasklink.byToken(db, tl[1]), problem));
+        res.writeHead(303, { Location: `/t/${tl[1]}?sent=1`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (req.method === 'GET') { tasklink.markViewed(db, found); return page(200, taskPage(tasklink.byToken(db, tl[1]), null, url.searchParams.get('sent') === '1', url.searchParams.get('removed') === '1')); }
+      throw new HttpError(404, 'Not found.');
+    }
+    // ---- Customer page for a shared quote or invoice (no account; the link is the key) ----
+    const pub = path.match(/^\/d\/([A-Za-z0-9_-]{20,64})(\/pdf|\/logo)?$/);
+    if (pub) {
+      const found = share.byToken(db, pub[1]);
+      const page = (status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' }); res.end(html); };
+      if (!found || !licenceActive(found.company)) return page(404, publicPage(null));
+      if (pub[2] === '/pdf' && req.method === 'GET') {
+        if (!found.doc.pdf) throw new HttpError(404, 'Not found.');
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${found.doc.number}.pdf"` });
+        return res.end(Buffer.from(found.doc.pdf));
+      }
+      if (pub[2] === '/logo' && req.method === 'GET') {
+        if (!found.company.logo_png) throw new HttpError(404, 'Not found.');
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return res.end(Buffer.from(found.company.logo_png));
+      }
+      if (!pub[2] && req.method === 'POST') {
+        if (crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
+        let problem = null;
+        try { share.answer(db, found, await readForm(req)); } catch (e) { if (!e.status || e.status >= 500) throw e; problem = e.message; }
+        if (problem) return page(400, publicPage(share.byToken(db, pub[1]), problem, pub[1]));
+        res.writeHead(303, { Location: `/d/${pub[1]}`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (!pub[2] && req.method === 'GET') {
+        share.markViewed(db, found);
+        return page(200, publicPage(share.byToken(db, pub[1]), null, pub[1]));
+      }
+      throw new HttpError(404, 'Not found.');
+    }
     if (!path.startsWith('/api/')) throw new HttpError(404, 'Not found.');
 
     // Cross-site writes are refused: same-site cookie, Origin check, and a per-session CSRF token.
-    if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
+    if (req.method !== 'GET' && crossSite(req)) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' || path.endsWith('/videos/upload') ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 15_000_000 : 300_000);
+    const json = req.method === 'GET' || path.endsWith('/videos/upload') || (path.endsWith('/files') && isRaw(req)) ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : path.endsWith('/files') ? 35_000_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -198,17 +317,36 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
 
     if (sub === '' && req.method === 'GET') return send(200, companyView(company, company.role));
     if (sub === '' && req.method === 'PUT') {
+      // Only the fields sent are changed: the company profile (Settings) and the invoice settings
+      // (Quotes & Invoices) are saved from separate forms.
       need(ADMIN);
-      const f = (k, max) => { const v = String(json[k] ?? '').replace(/\s+/g, ' ').trim(); if (v.length > max) throw new HttpError(400, `${k} is too long.`); return v; };
-      const reg = f('gst_hst', 20).replace(/\s/g, '').toUpperCase();
-      if (reg && !/^\d{9}(?:RT\d{4})?$/.test(reg)) throw new HttpError(400, 'GST/HST: use the verified 9-digit number or full RT account number.');
-      if (!['left', 'centre', 'right'].includes(json.logo_position ?? 'left')) throw new HttpError(400, 'Choose a logo position.');
-      const legal = f('legal_name', 220);
-      if (!legal) throw new HttpError(400, 'Enter the legal name.');
-      db.prepare(`UPDATE companies SET legal_name=?, trading_name=?, address=?, contact=?, gst_hst=?, pst=?, qst=?, rst=?, place_of_supply=?,
-        default_terms=?, payment_instructions=?, timezone=?, logo_position=? WHERE id=?`)
-        .run(legal, f('trading_name', 220), f('address', 220), f('contact', 220), reg || null, f('pst', 36) || null, f('qst', 36) || null, f('rst', 36) || null,
-          f('place_of_supply', 100), f('default_terms', 1200), f('payment_instructions', 520), f('timezone', 60) || 'America/Toronto', json.logo_position ?? 'left', cid);
+      const LIMITS = { legal_name: 220, trading_name: 220, owner_name: 120, phone: 40, email: 160, address: 220, contact: 220, gst_hst: 20, pst: 36, qst: 36, rst: 36,
+        place_of_supply: 100, default_terms: 1200, payment_instructions: 520, timezone: 60, logo_position: 10, province: 2 };
+      const set = {};
+      for (const [k, max] of Object.entries(LIMITS)) {
+        if (!Object.hasOwn(json, k)) continue;
+        const v = String(json[k] ?? '').replace(/\s+/g, ' ').trim();
+        if (v.length > max) throw new HttpError(400, `${k.replace('_', ' ')} is too long.`);
+        set[k] = v;
+      }
+      if ('legal_name' in set && !set.legal_name) throw new HttpError(400, 'Enter the company name.');
+      if (set.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(set.email)) throw new HttpError(400, 'Email: use an address like office@example.com.');
+      if (set.phone && !/^[0-9+().\s-]{3,40}$/.test(set.phone)) throw new HttpError(400, 'Phone: digits, spaces, + ( ) - only.');
+      if ('gst_hst' in set) {
+        set.gst_hst = set.gst_hst.replace(/\s/g, '').toUpperCase() || null;
+        if (set.gst_hst && !/^\d{9}(?:RT\d{4})?$/.test(set.gst_hst)) throw new HttpError(400, 'GST/HST: use the verified 9-digit number or full RT account number.');
+      }
+      for (const k of ['pst', 'qst', 'rst']) if (k in set) set[k] = set[k] || null;
+      if ('logo_position' in set && !['left', 'centre', 'right'].includes(set.logo_position)) throw new HttpError(400, 'Choose a logo position.');
+      if ('timezone' in set) set.timezone ||= 'America/Toronto';
+      if ('province' in set && !billing.PROVINCES[set.province]) throw new HttpError(400, 'Choose your province.');
+      // Quotes and invoices print one contact line: kept in step with the profile's phone and email.
+      if (('phone' in set || 'email' in set) && !('contact' in set)) {
+        set.contact = [set.phone ?? company.phone, set.email ?? company.email].filter(Boolean).join(' · ');
+      }
+      const keys = Object.keys(set);
+      if (!keys.length) throw new HttpError(400, 'Nothing to save.');
+      db.prepare(`UPDATE companies SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), cid);
       audit(db, { company: cid, user: user.id, action: 'company.update' });
       return send(200, { ok: true });
     }
@@ -251,7 +389,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       need(WRITE);
       const key = req.headers['idempotency-key'];
       if (key && !/^[A-Za-z0-9-]{8,80}$/.test(key)) throw new HttpError(400, 'Invalid idempotency key.');
-      const r = billing.createDraft(db, { companyId: cid, userId: user.id, kind: json.kind, input: json, idemKey: key });
+      const r = billing.createDraft(db, { companyId: cid, userId: user.id, kind: json.kind, input: json, idemKey: key, company });
       return send(r.duplicate ? 200 : 201, r);
     }
     const d = sub.match(/^\/documents\/([0-9a-f-]{36})(\/[a-z]+)?$/);
@@ -277,7 +415,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       }
       need(WRITE);
       if (action === '' && req.method === 'PUT') {
-        billing.updateDraft(db, { companyId: cid, userId: user.id, docId, input: json, version: json.version });
+        billing.updateDraft(db, { companyId: cid, userId: user.id, docId, input: json, version: json.version, company });
         return send(200, billing.present(db, billing.getDoc(db, cid, docId)));
       }
       if (action === '/issue' && req.method === 'POST') {
@@ -286,6 +424,7 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       }
       if (action === '/status' && req.method === 'POST') {
         billing.setStatus(db, { companyId: cid, userId: user.id, docId, status: json.status, reason: json.reason });
+        if (json.status === 'void') share.revokeFor(db, cid, docId);
         return send(200, { ok: true });
       }
       if (action === '/payments' && req.method === 'POST') {
@@ -295,6 +434,15 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (action === '/convert' && req.method === 'POST') {
         const r = billing.quoteToInvoice(db, { companyId: cid, userId: user.id, quoteId: docId, untilOn: json.until_on, idemKey: req.headers['idempotency-key'] });
         return send(201, r);
+      }
+      // Customer link: the person copies it into WhatsApp or email themselves; nothing is sent from here.
+      if (action === '/share' && req.method === 'GET') {
+        const info = share.linkInfo(db, cid, docId);
+        return send(200, { ...info, token: undefined, link: info.token ? share.linkFor(baseUrl ?? `http://${req.headers.host}`, info.token) : null });
+      }
+      if (action === '/share' && req.method === 'POST') {
+        const r = share.createLink(db, { companyId: cid, userId: user.id, docId, renew: json.renew === true });
+        return send(201, { link: share.linkFor(baseUrl ?? `http://${req.headers.host}`, r.token) });
       }
     }
     // ---- Team Work Center ----
@@ -308,19 +456,34 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       need(WRITE);
       return send(200, team.weeklyReport(db, cid, { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
     }
-    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files)(?:\/([0-9a-f-]{36}))?)?$/);
+    const tk = sub.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(action|replies|files|link|links)(?:\/([0-9a-f-]{36})(\/hide)?)?)?$/);
     if (tk) {
-      const [, taskId, part, fileId] = tk;
+      const [, taskId, part, fileId, hide] = tk;
       const args = { companyId: cid, user, role: company.role, taskId };
-      if (!part && req.method === 'GET') return send(200, team.detail(db, team.getTask(db, cid, user, company.role, taskId)));
+      if (!part && req.method === 'GET') return send(200, team.detail(db, team.getTask(db, cid, user, company.role, taskId), user.id));
       if (!part && req.method === 'PUT') { team.editTask(db, { ...args, input: json }); return send(200, { ok: true }); }
       if (part === 'action' && req.method === 'POST') { team.move(db, { ...args, action: json.action, text: json.text, version: json.version }); return send(200, { ok: true }); }
       if (part === 'replies' && req.method === 'POST') { team.reply(db, { ...args, text: json.text }); return send(201, { ok: true }); }
-      if (part === 'files' && !fileId && req.method === 'POST') { team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 }); return send(201, { ok: true }); }
-      if (part === 'files' && fileId && req.method === 'GET') {
+      // Task link: the manager copies it to the person; nothing is sent from here.
+      if (part === 'link' && req.method === 'GET') {
+        need(WRITE);
+        const info = tasklink.linkInfo(db, cid, taskId);
+        return send(200, { live: info.live, viewed_at: info.viewed_at, link: info.token ? `${baseUrl ?? `http://${req.headers.host}`}/t/${info.token}` : null });
+      }
+      if (part === 'link' && req.method === 'POST') {
+        const token = tasklink.createLink(db, { companyId: cid, user, role: company.role, taskId, renew: json.renew === true });
+        return send(201, { link: `${baseUrl ?? `http://${req.headers.host}`}/t/${token}` });
+      }
+      if (part === 'files' && !fileId && req.method === 'POST') {
+        if (isRaw(req)) { const f = await rawFile(req); team.addFile(db, { ...args, ...f }); }
+        else team.addFile(db, { ...args, name: json.name, mime: json.mime, b64: json.b64 });
+        return send(201, { ok: true });
+      }
+      if (part === 'files' && fileId && hide && req.method === 'POST') { team.hideFile(db, { ...args, fileId }); return send(200, { ok: true }); }
+      if (part === 'links' && !fileId && req.method === 'POST') { team.addLink(db, { ...args, link: json.link }); return send(201, { ok: true }); }
+      if (part === 'files' && fileId && !hide && req.method === 'GET') {
         const f = team.getFile(db, cid, user, company.role, taskId, fileId);
-        res.writeHead(200, { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store', 'Content-Disposition': `attachment; filename="${f.name}"` });
-        return res.end(Buffer.from(f.bytes));
+        return sendStored(req, res, f, /^(video|audio)\//.test(f.mime) ? 'inline' : 'attachment');
       }
     }
     // ---- Website Content Management ----
@@ -454,6 +617,13 @@ export function createServer({ fetcher = fetch, dbFile = process.env.SD_DB_FILE 
       if (!r.changes) throw new HttpError(404, 'No open invitation with that id.');
       audit(db, { company: cid, user: user.id, action: 'invitation.revoke', target: rv[1] });
       return send(200, { ok: true });
+    }
+    // ---- Home: all seven sections' records for the overview, cards and reports ----
+    if (sub === '/home' && req.method === 'GET') {
+      return send(200, home.homeData(db, { companyId: cid, user, role: company.role, gmail: gmail.status(db, cid), company }));
+    }
+    if (sub === '/feedback' && req.method === 'POST') {
+      return send(201, home.addFeedback(db, { companyId: cid, user, role: company.role, input: json }));
     }
     if (sub === '/activity' && req.method === 'GET') {
       need(WRITE);

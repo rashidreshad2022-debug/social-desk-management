@@ -20,3 +20,11 @@ window.SocialDeskParser = { parseInstruction };
 `;
 writeFileSync(new URL('./public/parser.js', import.meta.url), out);
 console.log('public/parser.js written');
+
+// The Home page and app layout are shared by both editions: one source in shared/, copied into each.
+import { copyFileSync } from 'node:fs';
+for (const f of ['home.js', 'home.css', 'invoice.js', 'assign.js']) {
+  copyFileSync(new URL(`./shared/${f}`, import.meta.url), new URL(`./public/${f}`, import.meta.url));
+  copyFileSync(new URL(`./shared/${f}`, import.meta.url), new URL(`./claude-plugin/social-desk-management/skills/social-desk-management/app/${f}`, import.meta.url));
+}
+console.log('home.js, home.css, invoice.js and assign.js copied to public/ and the Claude edition app/');

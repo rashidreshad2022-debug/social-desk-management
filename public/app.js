@@ -36,6 +36,11 @@
     if (!res.ok) throw Object.assign(new Error(data?.error ?? `Request failed (${res.status})`), { status: res.status });
     return data;
   }
+  // Sends a chosen file as it is (a short video can be up to 100 MB), not inside JSON.
+  async function uploadRaw(path, f) {
+    const res = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.mime, 'X-File-Name': encodeURIComponent(f.name), 'X-CSRF-Token': me?.csrf ?? '' }, body: f.file });
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new Error(d?.error ?? `The file was not sent (${res.status}).`); }
+  }
   // A request typed or spoken on Home is handed to the section that should prepare it (this tab only).
   const takeBrief = () => { const b = sessionStorage.getItem('sd-brief'); sessionStorage.removeItem('sd-brief'); return b; };
   let installPrompt = null;
@@ -120,8 +125,8 @@
   // ---------- shell ----------
   const NAV = [
     ['home', 'Home'],
-    ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard']]],
-    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Weekly report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
+    ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard'], ['settings', 'Invoice settings']]],
+    ['team', 'Team Work Center', [['assign', 'Quick Assign'], ['', 'Dashboard'], ['report', 'Report']]], ['website', 'Website Content Management', [['new', 'New Article'], ['', 'Website Inbox'], ['connect', 'Connect Website']]], ['email', 'Email Desk', [['new', 'New email'], ['', 'Drafts']]],
     ['posts', 'Posts & Scheduling', [['new', 'New post'], ['plan', '7-day plan'], ['', 'Calendar']]], ['marketplace', 'Marketplace', [['new', 'New listing'], ['', 'Listings']]], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
@@ -149,37 +154,86 @@
     logout.addEventListener('click', busy(logout, async () => { await api('/api/logout', { method: 'POST', body: {} }); location.hash = ''; location.reload(); }));
     const nav = h('nav', { class: `side${navOpen ? ' open' : ''}`, 'aria-label': 'Social Desk' }, h('div', { class: 'brand' }, 'Social Desk Management'), switcher, ...links,
       h('div', { class: 'who' }, me.user.name, h('br'), h('span', { class: 'hint' }, me.user.email), logout));
-    const main = h('main', { id: 'main' }, h('button', { class: 'menu-btn', 'aria-expanded': String(navOpen), onclick: () => { navOpen = !navOpen; render(); } }, '☰ Menu'));
-    $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
+    const main = h('main', { id: 'main' });
+    const cached = homeCache?.cid === company.id ? homeCache.data : null;
+    let head = Home.header(homeCtx(company, r, cached));
+    $app.replaceChildren(h('div', { class: 'shell' }, nav, h('div', { class: 'sd-scrim', onclick: () => { navOpen = false; render(); } }),
+      h('div', { class: 'sd-col-main' }, head, main), Home.tabbar(homeCtx(company, r, cached))));
+    // Other pages keep the header's search and approvals count fresh without waiting for Home.
+    if (r.module !== 'home' && company.licence_active && (!cached || Date.now() - homeCache.at > 30_000)) {
+      loadHome(company).then((data) => { if (route().company === company.id && head.isConnected) { const n = Home.header(homeCtx(company, route(), data)); head.replaceWith(n); head = n; } }).catch(() => {});
+    }
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
     const view = { home: viewHome, billing: viewBilling, team: viewTeam, website: viewWebsite, email: (c) => viewDrafts(c, 'email'), posts: (c) => viewDrafts(c, 'post'), marketplace: (c) => viewDrafts(c, 'listing'), video: viewVideo, approvals: viewApprovals, connections: viewConnections, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
-  // ---------- Home ----------
-  async function viewHome({ company, main }) {
-    const s = await api(`/api/companies/${company.id}/summary`);
+  // ---------- Home: the shared Home design (home.js), fed from /home with every section's records ----------
+  const Home = window.SocialDeskHome;
+  let homeCache = null;
+  async function loadHome(company) {
+    const data = await api(`/api/companies/${company.id}/home`);
+    homeCache = { cid: company.id, data, at: Date.now() };
+    return data;
+  }
+  const MANAGE = ['owner', 'admin', 'manager'];
+  function homeCtx(company, r, data) {
+    const P = (...p) => `/c/${company.id}/${p.join('/')}`;
     const staff = company.role === 'staff';
-    const canWrite = ['owner', 'admin', 'manager'].includes(company.role);
-    let command = null;
-    if (canWrite) {
+    const d = data ?? { company: { name: company.name }, items: [], approvals: [], activity: [], feedback: [], connections: { gmail: { connected: false }, sites: [] } };
+    const gm = d.connections.gmail;
+    const sites = d.connections.sites;
+    const model = {
+      company: { name: d.company.name || company.name, owner: d.company.owner, phone: d.company.phone, email: d.company.email, contact: d.company.contact, address: d.company.address, logo: d.company.has_logo ? `/api/companies/${company.id}/logo?v=${homeCache?.at ?? 0}` : null },
+      user: { name: me.user.name, role: company.role }, items: d.items, approvals: d.approvals, activity: d.activity, feedback: d.feedback,
+      connectors: [
+        { name: 'Gmail (Email Desk)', i: '@', tone: gm.connected ? 'ok' : 'off', status: gm.connected ? `Connected · ${gm.account}` : 'Not connected', action: gm.connected ? 'Manage' : 'Connect', link: `#${P('connections')}` },
+        { name: 'WordPress (Website)', i: 'W', tone: sites.length ? 'ok' : 'off', status: sites.length ? `${sites.length} connected · ${sites.join(', ')}` : 'Not connected', action: sites.length ? 'Manage' : 'Connect', link: `#${P('website', 'connect')}` },
+        { name: 'Social accounts (Posts)', i: 'S', tone: 'hand', status: 'You post by hand until Buffer is connected', action: 'How', link: `#${P('connections')}` },
+        { name: 'Video rendering', i: '▶', tone: 'ok', status: 'Built in: renders on your server', action: 'Open', link: `#${P('video')}` },
+      ],
+    };
+    const current = r.module === 'home' ? 'home' : r.module === 'approvals' ? 'approvals' : r.module === 'settings' ? 'settings' : r.module;
+    return {
+      model, current, staff, canManage: MANAGE.includes(company.role),
+      modules: staff ? ['team'] : ['billing', 'team', 'website', 'email', 'posts', 'marketplace', 'video'],
+      bellCount: MANAGE.includes(company.role) && data ? d.approvals.length : null,
+      routes: { home: P('home'), module: (k) => P(k), newTask: P('team', 'assign'), newVideo: P('video'), approvals: P('approvals'), settings: P('settings'),
+        activity: MANAGE.includes(company.role) ? P('activity') : null, connections: P('connections') },
+      go: (hash) => { location.hash = hash; }, openMenu: () => { navOpen = true; render(); },
+      searchItems: async () => (homeCache?.cid === company.id ? homeCache.data.items : (await loadHome(company)).items),
+      quick: staff ? [['Settings', P('settings')]] : [['People & invitations', P('settings')], ['Approvals', P('approvals')], ['Activity log', P('activity')], ['Export your data', P('settings')]],
+    };
+  }
+  async function viewHome({ company, r, main }) {
+    const data = await loadHome(company);
+    document.querySelector('.sd-header')?.replaceWith(Home.header(homeCtx(company, r, data)));
+    const ctx = homeCtx(company, r, data);
+    if (ctx.canManage) {
       const box = h('textarea', { id: 'cmd', placeholder: 'e.g. "Invoice Harbour Home $520 due Dec 30", "Sara: call the supplier by Friday", "Email Pat that measuring is Tuesday 10am", "Post about our winter sale"' });
       const out = h('div');
       const prep = h('button', { class: 'primary' }, 'Prepare it');
       prep.addEventListener('click', busy(prep, () => routeCommand(company, box.value, out)));
-      command = h('div', { class: 'card command' }, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box, 'Speak'), h('div', { class: 'row' }, prep), out);
+      ctx.commandBox = h('div', {}, h('label', { for: 'cmd' }, 'What do you need? Type or speak — nothing is sent without your approval'), box, voice(box, 'Speak'), h('div', { class: 'row' }, prep), out);
     }
-    add(main, h('h1', {}, 'Home'), h('p', { class: 'sub-title' }, `${company.name} · signed in as ${company.role}`), command,
-      staff ? null : h('div', { class: 'tiles' },
-        tile(s.drafts, 'Quote/invoice drafts'), tile(s.open_quotes, 'Quotes awaiting answer'), tile(s.overdue, 'Overdue invoices'), tile(money(s.outstanding_cents), 'Outstanding balance'),
-        s.tasks_awaiting_approval != null ? tile(s.tasks_awaiting_approval, 'Tasks awaiting your approval') : null),
-      h('h2', {}, staff ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), taskTable(company, s.tasks_due),
-      staff ? null : h('h2', {}, 'Recent quotes & invoices'), staff ? null : docTable(company, s.recent),
-      h('h2', {}, 'Modules'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Module'), h('th', {}, 'Status in this app'))),
-        h('tbody', {}, me.modules.map((m) => h('tr', {}, h('td', {}, h('a', { href: `#/c/${company.id}/${m.key}` }, m.name)),
-          h('td', {}, h('span', { class: `badge ${m.state}` }, m.state === 'live' ? 'Working' : `Planned · Phase ${m.phase}`), m.note ? h('div', { class: 'hint' }, m.note) : null))))),
-      installBox());
+    const week = plusDays(7);
+    const s = await api(`/api/companies/${company.id}/summary`);
+    ctx.extra = h('section', { class: 'sd-card' }, h('div', { class: 'sd-card-head' }, h('h2', {}, ctx.staff ? 'My tasks due in the next 7 days' : 'Tasks due in the next 7 days'), h('a', { class: 'sd-link', href: `#/c/${company.id}/team` }, 'All tasks')),
+      taskTable(company, s.tasks_due.filter((t) => !t.due_on || t.due_on <= week)), installBox());
+    ctx.voice = (field) => voice(field, 'Speak');
+    ctx.download = async (filename, blob) => { const url = URL.createObjectURL(blob); const a = h('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000); };
+    ctx.saveFeedback = async (f) => { await api(`/api/companies/${company.id}/feedback`, { method: 'POST', body: f }); render(); };
+    if (['owner', 'admin'].includes(company.role)) {
+      ctx.logoHint = 'PNG or JPEG, up to 5 MB';
+      ctx.uploadLogo = async (fl) => {
+        if (!['image/png', 'image/jpeg'].includes(fl.type) || fl.size > 5_000_000) throw new Error('Use a PNG or JPEG of 5 MB or less.');
+        const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(String(rd.result).split(',')[1]); rd.readAsDataURL(fl); });
+        await api(`/api/companies/${company.id}/logo`, { method: 'POST', body: { logo_b64: b64 } });
+        render();
+      };
+    }
+    Home.render(main, ctx);
   }
 
   // Home command routing: the same rules as the Claude edition. Local rules first (no AI needed);
@@ -235,6 +289,7 @@
   // ---------- Quotes & Invoices ----------
   async function viewBilling(ctx) {
     if (ctx.r.sub === 'chat') return billingChat(ctx);
+    if (ctx.r.sub === 'settings') return billingSettings(ctx);
     if (ctx.r.sub === 'doc' && ctx.r.id) return billingDoc(ctx);
     if (ctx.r.sub === 'new') return billingEditor(ctx, null, JSON.parse(sessionStorage.getItem('sd-prefill') ?? 'null'));
     return billingList(ctx);
@@ -271,117 +326,48 @@
     ta.focus();
   }
 
-  function itemRow(it = {}) {
-    const f = {
-      description: h('input', { value: it.description ?? '', 'aria-label': 'Description' }),
-      quantity: h('input', { value: it.quantity ?? '1', inputmode: 'decimal', 'aria-label': 'Quantity' }),
-      unit_price: h('input', { value: it.unit_price ?? '', inputmode: 'decimal', 'aria-label': 'Unit price' }),
-      discount: h('input', { value: it.discount && it.discount !== '0' ? it.discount : '', inputmode: 'decimal', 'aria-label': 'Discount', placeholder: '0.00' }),
-      tax_status: h('select', { 'aria-label': 'Tax status' }, [['', 'Choose…'], ['taxable', 'Taxable'], ['exempt', 'Exempt'], ['zero_rated', 'Zero-rated'], ['not_collected', 'No tax collected']].map(([v, l]) => h('option', { value: v, selected: it.tax_status === v }, l))),
-      tax: h('select', { 'aria-label': 'Tax type' }, ['', 'HST', 'GST', 'PST', 'QST', 'RST'].map((t) => h('option', { value: t, selected: Object.keys(it.taxes ?? {})[0] === t }, t || '—'))),
-      rate: h('input', { value: Object.values(it.taxes ?? {})[0] ?? '', inputmode: 'decimal', 'aria-label': 'Tax rate %', placeholder: '%' }),
-    };
-    const tr = h('tr', {}, h('td', {}, f.description), h('td', {}, f.quantity), h('td', {}, f.unit_price), h('td', {}, f.discount), h('td', {}, f.tax_status), h('td', {}, f.tax), h('td', {}, f.rate),
-      h('td', {}, h('button', { class: 'danger', 'aria-label': 'Remove line', onclick: () => { tr.remove(); tr.dispatchEvent(new Event('input', { bubbles: true })); } }, '×')));
-    tr.read = () => ({ description: f.description.value, quantity: f.quantity.value.trim(), unit_price: f.unit_price.value.trim(), discount: f.discount.value.trim() || '0',
-      tax_status: f.tax_status.value, taxes: f.tax_status.value === 'taxable' && f.tax.value ? { [f.tax.value]: f.rate.value.trim() } : {} });
-    return tr;
-  }
-
+  // ---------- the simple quote/invoice form (shared/invoice.js) ----------
+  const INV = window.SocialDeskInvoice;
   async function billingEditor({ company, main }, doc, prefill) {
     const full = await api(`/api/companies/${company.id}`);
-    const isNew = !doc;
-    const kindSel = h('select', { id: 'kind', disabled: !isNew }, h('option', { value: 'quote' }, 'Quote'), h('option', { value: 'invoice' }, 'Invoice'));
-    kindSel.value = doc?.kind ?? (prefill?.kind === 'Invoice' ? 'invoice' : 'quote');
-    const field = (key, label, value, attrs = {}) => {
-      const input = attrs.textarea ? h('textarea', { id: key, value: value ?? '' }) : h('input', { id: key, value: value ?? '', ...attrs });
-      const wrap = h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: key }, label), input);
-      return { input, wrap };
-    };
     const b = doc?.body ?? {};
-    const fields = {
-      client_name: field('client_name', 'Customer name *', doc?.client.name ?? prefill?.person),
-      client_address: field('client_address', 'Customer address *', doc?.client.address),
-      client_contact: field('client_contact', 'Customer contact (email/phone)', doc?.client.contact ?? prefill?.email?.replace(/,$/, '')),
-      issued_on: field('issued_on', 'Issue date *', doc?.issued_on ?? prefill?.issued ?? today(), { type: 'date' }),
-      until_on: field('until_on', 'Valid until / due date *', doc?.until_on ?? prefill?.due ?? plusDays(14), { type: 'date' }),
-      manual_number: field('manual_number', 'Own reference (optional, else automatic)', b.manual_number ?? prefill?.title, { placeholder: 'Automatic: QT-YYYY-0001 / INV-YYYY-0001' }),
-      place_of_supply: field('place_of_supply', 'Place of supply', b.place_of_supply || full.place_of_supply),
-      delivery: field('delivery', 'Delivery or service period', b.delivery),
-      terms: field('terms', 'Scope and payment terms *', b.terms || full.default_terms, { textarea: true, full: true }),
-      payment_instructions: field('payment_instructions', 'Payment instructions (required on invoices)', b.payment_instructions || full.payment_instructions, { textarea: true, full: true }),
-      notes: field('notes', 'Internal notes (not printed)', b.notes ?? prefill?.notes, { textarea: true, full: true }),
-    };
-    const taxOk = h('input', { type: 'checkbox', id: 'taxok', checked: b.tax_confirmed === true });
-    const sigSup = h('input', { type: 'checkbox', id: 'sigsup', checked: b.signatures?.includes('supplier') });
-    const sigCus = h('input', { type: 'checkbox', id: 'sigcus', checked: b.signatures?.includes('customer') });
-    const tbody = h('tbody');
-    const startItems = b.items?.length ? b.items : [{ description: '', quantity: '1', unit_price: prefill?.base ?? '' }];
-    startItems.forEach((it) => tbody.append(itemRow(it)));
-    const totalsBox = h('div', { class: 'totals' });
-    const out = h('div');
-
-    const read = () => ({
-      kind: kindSel.value, version: doc?.version,
-      client: { name: fields.client_name.input.value, address: fields.client_address.input.value, contact: fields.client_contact.input.value },
-      issued_on: fields.issued_on.input.value, until_on: fields.until_on.input.value, manual_number: fields.manual_number.input.value,
-      place_of_supply: fields.place_of_supply.input.value, delivery: fields.delivery.input.value, terms: fields.terms.input.value,
-      payment_instructions: fields.payment_instructions.input.value, notes: fields.notes.input.value, tax_confirmed: taxOk.checked,
-      signatures: [sigSup.checked && 'supplier', sigCus.checked && 'customer'].filter(Boolean),
-      items: [...tbody.children].map((tr) => tr.read()),
-    });
-    const markMissing = () => {
-      for (const k of ['client_name', 'client_address', 'issued_on', 'until_on']) fields[k].wrap.classList.toggle('missing', !fields[k].input.value.trim());
-      fields.terms.wrap.classList.toggle('missing', !fields.terms.input.value.trim());
-      fields.payment_instructions.wrap.classList.toggle('missing', kindSel.value === 'invoice' && !fields.payment_instructions.input.value.trim());
-    };
-    let timer;
-    const refresh = () => {
-      markMissing();
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const t = await api('/api/preview-totals', { method: 'POST', body: { kind: kindSel.value, items: read().items } }).catch((e) => ({ error: e.message }));
-        if (t.error) { totalsBox.replaceChildren(h('div', { class: 'hint' }, t.error)); return; }
-        totalsBox.replaceChildren(h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal_cents))),
-          ...t.taxes.map((x) => h('div', {}, h('span', {}, x.mark), h('span', {}, money(x.amount_cents)))),
-          h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(t.total_cents))));
-      }, 250);
-    };
-
-    const save = h('button', { class: 'primary' }, isNew ? 'Save draft' : 'Save changes');
+    const start = doc ? { kind: doc.kind, client: doc.client, issued: doc.issued_on, until: doc.until_on, notes: b.terms ?? '',
+      tax_mode: b.tax_mode ?? (b.items?.some((it) => it.tax_status === 'taxable') ? 'gst_hst' : 'none'),
+      lines: (b.items ?? []).map((it) => ({ description: it.description, quantity: it.quantity, unit_price: it.unit_price })) }
+      : { kind: prefill?.kind === 'Quote' ? 'quote' : 'invoice', client: { name: prefill?.person ?? '', contact: (prefill?.email ?? '').replace(/,$/, ''), address: '' },
+        issued: prefill?.issued ?? today(), until: prefill?.due ?? plusDays(14), notes: full.default_terms ?? '',
+        lines: [{ description: prefill?.description ?? prefill?.title ?? '', quantity: '1', unit_price: prefill?.base ?? '' }] };
     const idem = uuid();
-    save.addEventListener('click', busy(save, async () => {
-      try {
-        if (isNew) {
-          const r = await api(`/api/companies/${company.id}/documents`, { method: 'POST', body: read(), headers: { 'Idempotency-Key': idem } });
-          sessionStorage.removeItem('sd-prefill');
-          go(company.id, 'billing', 'doc', r.id);
-        } else {
-          await api(`/api/companies/${company.id}/documents/${doc.id}`, { method: 'PUT', body: read() });
-          render();
-        }
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
+    const f = INV.form({ doc: start, company: full, kindLocked: !!doc, voice: (field) => voice(field, 'Speak'), prefilled: !!prefill, saveLabel: doc ? 'Save changes' : 'Save draft',
+      onCancel: () => (doc ? render() : go(company.id, 'billing')),
+      onSave: async (v) => {
+        const body = { kind: v.kind, client: v.client, issued_on: v.issued, until_on: v.until, items: v.lines, tax_mode: v.tax_mode, notes: v.notes, version: doc?.version };
+        if (doc) { await api(`/api/companies/${company.id}/documents/${doc.id}`, { method: 'PUT', body }); location.hash = `#/c/${company.id}/billing/doc/${doc.id}`; render(); return; }
+        const r = await api(`/api/companies/${company.id}/documents`, { method: 'POST', body, headers: { 'Idempotency-Key': idem } });
+        sessionStorage.removeItem('sd-prefill');
+        go(company.id, 'billing', 'doc', r.id);
+      } });
+    add(main, h('h1', {}, doc ? `Edit ${doc.kind}` : 'New invoice or quote'), f);
+  }
 
-    const kindWrap = h('div', {}, h('label', { for: 'kind' }, 'Type'), kindSel);
-    const regs = [full.gst_hst && `GST/HST ${full.gst_hst}`, full.pst && `PST ${full.pst}`, full.qst && `QST ${full.qst}`, full.rst && `RST ${full.rst}`].filter(Boolean);
-    const container = h('div', { class: 'card' },
-      h('div', { class: 'grid3' }, kindWrap, fields.issued_on.wrap, fields.until_on.wrap,
-        fields.client_name.wrap, fields.client_address.wrap, fields.client_contact.wrap,
-        fields.manual_number.wrap, fields.place_of_supply.wrap, fields.delivery.wrap),
-      h('h2', {}, 'Line items'),
-      h('table', { class: 'items' }, h('thead', {}, h('tr', {}, ['Description', 'Qty', 'Unit price', 'Discount', 'Tax status', 'Tax', 'Rate %', ''].map((x) => h('th', {}, x)))), tbody),
-      h('div', { class: 'row' }, h('button', { onclick: () => { tbody.append(itemRow()); refresh(); } }, '+ Add line'), h('div', { class: 'spacer' }), totalsBox),
-      h('p', { class: 'hint' }, regs.length ? `Registrations printed from Settings: ${regs.join(' · ')}` : 'No tax registration saved in Settings. Taxable lines need the matching registration before issuing.'),
-      h('div', { class: 'grid2' }, fields.terms.wrap, fields.payment_instructions.wrap, fields.notes.wrap),
-      h('div', { class: 'row' }, h('label', { for: 'taxok', class: 'row' }, taxOk, 'I confirmed the tax status, rates and place of supply for this transaction')),
-      h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Optional signature boxes:'), h('label', { class: 'row', for: 'sigsup' }, sigSup, 'Supplier'), h('label', { class: 'row', for: 'sigcus' }, sigCus, 'Customer')),
-      out, h('div', { class: 'row' }, save, h('button', { onclick: () => (isNew ? go(company.id, 'billing') : render()) }, 'Cancel')));
-    container.addEventListener('input', refresh);
-    container.addEventListener('change', refresh);
-    add(main, h('h1', {}, isNew ? 'New quote or invoice' : `Edit draft ${doc.kind}`),
-      prefill ? notice('info', 'Filled from your Chat request. Check every field; highlighted ones still need an answer.') : null, container);
-    refresh();
+  // Send to customer: a link the customer opens to see and accept/confirm, plus WhatsApp, email and PDF.
+  async function sendCard(company, d, base) {
+    const info = await api(`${base}/share`);
+    const holder = h('div');
+    const draw = (link) => {
+      const make = h('button', { class: 'primary' }, info.live && !link ? 'Make a new link' : 'Create customer link');
+      make.addEventListener('click', busy(make, async () => { const r = await api(`${base}/share`, { method: 'POST', body: { renew: info.live && !link } }); draw(r.link); }));
+      const a = info.answer;
+      const answers = h('div', { class: 'card inv-answer' }, h('h2', {}, 'Customer answer'),
+        a ? h('p', {}, `${{ accepted: 'Accepted and signed', declined: 'Rejected', confirmed: 'Confirmed and signed', rejected: 'Rejected' }[a.answer]} by ${a.name} on ${new Date(a.at).toLocaleString('en-CA')}${a.note ? ` — “${a.note}”` : ''}`)
+          : h('p', { class: 'hint' }, info.viewed_at ? `The customer opened the link on ${new Date(info.viewed_at).toLocaleString('en-CA')}. No answer yet.` : 'No answer yet. When the customer signs and accepts, confirms or rejects through the link, it shows here and in your reports.'),
+        d.kind === 'quote' && ['issued', 'sent'].includes(d.status) ? h('div', { class: 'row' }, h('button', { onclick: async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); } }, 'Customer accepted by phone or message')) : null);
+      holder.replaceChildren(INV.sendPanel({ kind: d.kind, link,
+        linkNote: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A link was made earlier. For safety it is shown only when it is made: make a new link to copy it (the old one stops working).' : `Make a link for the customer to open the ${d.kind}, see the PDF, sign and answer.`), make),
+        answers, onSent: () => { if (d.status === 'issued') api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }).catch(() => {}); } }));
+    };
+    draw(info.link);
+    return holder;
   }
 
   async function billingDoc(ctx) {
@@ -396,12 +382,10 @@
     if (d.status === 'draft' && canWrite) {
       actions.push(act('Edit', async () => { location.hash = `#/c/${company.id}/billing/doc/${d.id}/edit`; }));
       actions.push(act('Preview PDF', () => openPdf(`${base}/preview`, { method: 'POST', body: {} })));
-      actions.push(act(`Issue ${d.kind}…`, async () => confirmIssue(company, d, out), 'primary'));
+      actions.push(act(`Issue ${d.kind} and send…`, async () => confirmIssue(company, d, out), 'primary'));
     } else if (d.has_pdf) {
       actions.push(h('a', { href: `${base}/pdf`, target: '_blank', rel: 'noopener', class: 'button-link' }, 'Open PDF'));
     }
-    if (canWrite && ['issued'].includes(d.status)) actions.push(act('Mark as sent (manually)', async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'sent' } }); render(); }));
-    if (canWrite && d.kind === 'quote' && ['issued', 'sent'].includes(d.status)) actions.push(act('Mark accepted', async () => { await api(`${base}/status`, { method: 'POST', body: { status: 'accepted' } }); render(); }));
     if (canWrite && d.kind === 'quote' && ['issued', 'sent', 'accepted'].includes(d.status)) {
       const idem = uuid();
       actions.push(act('Create invoice from quote', async () => { const x = await api(`${base}/convert`, { method: 'POST', body: { until_on: plusDays(14) }, headers: { 'Idempotency-Key': idem } }); go(company.id, 'billing', 'doc', x.id); }));
@@ -429,17 +413,18 @@
       d.status === 'void' ? notice('warn', `Voided: ${d.void_reason}. The issued PDF is kept for your records.`) : null,
       d.status === 'draft' ? notice('info', 'Draft — not issued. No number is used until you issue it.') : null,
       h('div', { class: 'card' },
-        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit'), h('th', { class: 'num' }, 'Discount'), h('th', {}, 'Tax'))),
-          h('tbody', {}, d.body.items.map((it) => h('tr', {}, h('td', {}, it.description), h('td', { class: 'num' }, it.quantity), h('td', { class: 'num' }, '$' + it.unit_price), h('td', { class: 'num' }, it.discount && it.discount !== '0' ? '$' + it.discount : '—'),
-            h('td', {}, Object.entries(it.taxes).map(([k, v]) => `${k} ${v}%`).join(', ') || it.tax_status.replace('_', '-')))))),
+        h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Price'), h('th', {}, 'Tax'))),
+          h('tbody', {}, d.body.items.map((it) => h('tr', {}, h('td', {}, it.description), h('td', { class: 'num' }, it.quantity), h('td', { class: 'num' }, '$' + it.unit_price),
+            h('td', {}, Object.entries(it.taxes).map(([k, v]) => `${k} ${v}%`).join(', ') || 'No tax'))))),
         h('div', { class: 'totals' }, h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(d.subtotal_cents))), h('div', {}, h('span', {}, 'Tax'), h('span', {}, money(d.tax_cents))),
           h('div', { class: 'grand' }, h('span', {}, 'Total (CAD)'), h('span', {}, money(d.total_cents))),
           d.kind === 'invoice' ? h('div', {}, h('span', {}, 'Paid'), h('span', {}, money(d.paid_cents))) : null,
           d.kind === 'invoice' ? h('div', { class: 'grand' }, h('span', {}, 'Balance'), h('span', {}, money(d.balance_cents))) : null)),
       out, h('div', { class: 'row' }, actions),
+      canWrite && d.number && d.status !== 'void' ? await sendCard(company, d, base) : null,
       payForm,
       d.payments.length ? h('div', { class: 'card' }, h('h2', {}, 'Payments recorded'), h('table', {}, h('tbody', {}, d.payments.map((p) => h('tr', {}, h('td', {}, p.received_on), h('td', {}, p.method || '—'), h('td', { class: 'num' }, money(p.amount_cents))))))) : null,
-      d.body.notes ? h('div', { class: 'card' }, h('h2', {}, 'Internal notes'), d.body.notes) : null);
+      d.body.terms ? h('div', { class: 'card' }, h('h2', {}, 'Notes and terms'), h('div', { class: 'article-body' }, d.body.terms)) : null);
   }
 
   function confirmIssue(company, d, out) {
@@ -449,13 +434,13 @@
       try {
         const r = await api(`/api/companies/${company.id}/documents/${d.id}/issue`, { method: 'POST', body: { version: d.version } });
         dlg.close(); dlg.remove(); render();
-        setTimeout(() => document.getElementById('main')?.prepend(notice('ok', `Issued as ${r.number}. The PDF is saved with this record.`)), 50);
+        setTimeout(() => document.getElementById('main')?.prepend(notice('ok', `Issued as ${r.number}. Send it below.`)), 50);
       } catch (e) { dlg.close(); dlg.remove(); out.replaceChildren(notice('error', e.message)); }
     }));
     dlg.append(h('h2', { id: 'dlgt' }, `Issue this ${d.kind}?`),
       h('dl', { class: 'facts' }, h('dt', {}, 'Company'), h('dd', {}, company.name), h('dt', {}, 'Customer'), h('dd', {}, d.client.name),
-        h('dt', {}, 'Total'), h('dd', {}, money(d.total_cents) + ' CAD'), h('dt', {}, 'Number'), h('dd', {}, d.body.manual_number || 'Next automatic number')),
-      h('p', { class: 'hint' }, 'Issuing locks the content and saves the PDF. It is not sent to anyone. Later changes need a void and reissue.'),
+        h('dt', {}, 'Total'), h('dd', {}, money(d.total_cents) + ' CAD'), h('dt', {}, 'Number'), h('dd', {}, 'Next number')),
+      h('p', { class: 'hint' }, 'Issuing gives it a number, locks it and saves the PDF. Then you choose how to send it. Nothing is sent by itself.'),
       h('div', { class: 'row' }, ok, h('button', { onclick: () => { dlg.close(); dlg.remove(); } }, 'Cancel')));
     document.body.append(dlg);
     dlg.showModal();
@@ -496,77 +481,37 @@
 
   // Reads "Ali: prepare the Harbour proposal by Friday, project Spring sale" into fields. Nothing is guessed:
   // a person is only filled if their name is in the text, a deadline only if a date is.
-  function parseAssign(text, members) {
-    let rest = ` ${text.replace(/[۰-۹]/g, (m) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(m))} `;
-    const out = {};
-    const people = members.filter((m) => m.role !== 'viewer').flatMap((m) => [[m.name, m], [m.name.split(' ')[0], m]]).sort((a, b) => b[0].length - a[0].length);
-    for (const [n, m] of people) {
-      const re = new RegExp(`(^|[\\s,:;،])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,:;،])`, 'i');
-      if (re.test(rest)) { out.assignee_id = m.id; rest = rest.replace(re, '$1'); break; }
-    }
-    const d = new Date();
-    const iso = (x) => x.toLocaleDateString('en-CA');
-    const days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const take = (re, fn) => { const m = rest.match(re); if (m && !out.due_on) { const v = fn(m); if (v) { out.due_on = v; rest = rest.replace(m[0], ' '); } } };
-    take(/\b(?:by|before|due|until)?\s*(\d{4}-\d{2}-\d{2})\b/i, (m) => m[1]);
-    take(/\b(?:by|before|due|until|on)?\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?)\b/i, (m) => {
-      const s2 = m[1].replace(/(\d)(st|nd|rd|th)/i, '$1');
-      const withYear = /\d{4}/.test(s2) ? s2 : `${s2} ${d.getFullYear()}`;
-      const t = new Date(`${withYear} 12:00`);
-      if (Number.isNaN(+t)) return null;
-      if (!/\d{4}/.test(s2) && iso(t) < iso(d)) t.setFullYear(t.getFullYear() + 1);
-      return iso(t);
-    });
-    take(/\b(?:by|before|due|until)?\s*(today|tomorrow)\b|(امروز|فردا)/i, (m) => { const x = new Date(d); if (/tomorrow|فردا/i.test(m[0])) x.setDate(x.getDate() + 1); return iso(x); });
-    take(new RegExp(`\\b(?:by|before|due|until|on|next)?\\s*(${days.join('|')})\\b`, 'i'), (m) => { const x = new Date(d); const want = days.indexOf(m[1].toLowerCase()); do x.setDate(x.getDate() + 1); while (x.getDay() !== want); return iso(x); });
-    const proj = rest.match(/(?:\bproject|پروژه)\s*:?\s*([^,;.،\n]+)/i);
-    if (proj) { out.project = proj[1].trim(); rest = rest.replace(proj[0], ' '); }
-    out.title = rest.replace(/^[\s,:;،-]*(?:please\s+)?(?:ask|tell|assign(?:\s+to)?|لطفاً|لطفا)?[\s,:;،-]*/i, '').replace(/\s+(?:to|by|for)\s*$/i, '').replace(/[\s,;،]+$/, '').replace(/\s{2,}/g, ' ').trim();
-    if (out.title) out.title = out.title[0].toUpperCase() + out.title.slice(1);
-    return out;
-  }
-
+  // Quick Assign: one sentence, typed or spoken, fills the form (shared/assign.js).
   async function teamAssign({ company, main }) {
     if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can assign tasks.')); return; }
     const members = (await api(`/api/companies/${company.id}/members`)).filter((m) => m.role !== 'viewer');
-    const brief = takeBrief();
-    const ta = h('textarea', { id: 'qa', value: brief ?? '', placeholder: 'e.g. Sara: call Harbour Home about the window measurements by Friday, project Spring install' });
-    const person = h('select', { id: 'qp' }, h('option', { value: '' }, 'Choose…'), members.map((m) => h('option', { value: m.id }, `${m.name} (${m.role})`)));
-    const title = h('input', { id: 'qt' });
-    const due = h('input', { id: 'qd', type: 'date' });
-    const project = h('input', { id: 'qj', placeholder: 'optional' });
-    const notes = h('textarea', { id: 'qn' });
-    const wrap = (el, l, req) => h('div', { class: 'fieldwrap' }, h('label', { for: el.id }, l + (req ? ' *' : '')), el);
-    const wPerson = wrap(person, 'Person', true), wTitle = wrap(title, 'Task', true), wDue = wrap(due, 'Deadline', true);
-    const mark = () => { wPerson.classList.toggle('missing', !person.value); wTitle.classList.toggle('missing', !title.value.trim()); wDue.classList.toggle('missing', !due.value); };
-    const fill = h('button', {}, 'Fill the form from my text');
-    fill.addEventListener('click', () => {
-      const p = parseAssign(ta.value, members);
-      if (p.assignee_id) person.value = p.assignee_id;
-      if (p.title) title.value = p.title;
-      if (p.due_on) due.value = p.due_on;
-      if (p.project) project.value = p.project;
-      mark();
-    });
-    const out = h('div');
-    const save = h('button', { class: 'primary' }, 'Assign task');
-    save.addEventListener('click', busy(save, async () => {
-      mark();
-      if (!due.value && !confirm('No deadline set. Assign without a deadline?')) return;
-      try {
-        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { assignee_id: person.value, title: title.value, due_on: due.value, project: project.value, notes: notes.value } });
+    const all = await api(`/api/companies/${company.id}/members`);
+    const meRow = all.find((m) => m.id === me.user.id) ?? { id: me.user.id, name: me.user.name, role: company.role };
+    const f = window.SocialDeskAssign.form({ maxFile: 25 * 1024 * 1024, maxVideo: 100 * 1024 * 1024, people: members, me: { id: meRow.id, name: meRow.name, role: meRow.role }, brief: takeBrief(), voice: (field) => voice(field, 'Speak'),
+      onSave: async (v) => {
+        const r = await api(`/api/companies/${company.id}/tasks`, { method: 'POST', body: { sender_id: v.sender, assignee_id: v.assignee, title: v.title, due_on: v.due, due_time: v.time || null, project: v.project, notes: v.notes } });
+        if (v.file) await uploadRaw(`/api/companies/${company.id}/tasks/${r.id}/files`, v.file);
+        if (v.link) await api(`/api/companies/${company.id}/tasks/${r.id}/links`, { method: 'POST', body: { link: v.link } });
         go(company.id, 'team', 'task', r.id);
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
-    [person, title, due].forEach((el) => el.addEventListener('input', mark));
+      } });
     add(main, h('h1', {}, 'Quick Assign'),
-      h('p', { class: 'sub-title' }, 'Type or dictate who should do what, and by when. Check the form, then assign. Nothing is sent to anyone: the person sees it when they sign in.'),
-      members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null,
-      h('div', { class: 'card' }, h('label', { for: 'qa' }, 'Your instruction — type or speak'), ta, voice(ta, 'Speak'), h('div', { class: 'row' }, fill)),
-      h('div', { class: 'card' }, h('div', { class: 'grid2' }, wPerson, wDue, h('div', { class: 'full' }, wTitle), wrap(project, 'Project'), h('div', {}),
-        h('div', { class: 'full' }, wrap(notes, 'Notes for the person'))), out, h('div', { class: 'row' }, save)));
-    if (brief) fill.click();
-    ta.focus();
+      h('p', { class: 'sub-title' }, 'Say or type it in one sentence, in English or Dari. After assigning, copy the task link and send it to the person in any app.'),
+      members.length < 2 ? notice('info', 'Invite your team first in Settings → People, so you can assign tasks to them.') : null, f);
+    document.getElementById('qa')?.focus();
+  }
+
+  async function taskLinkCard(company, t, base) {
+    const holder = h('div');
+    const info = await api(`${base}/link`);
+    const draw = (link) => {
+      const make = h('button', { class: 'primary' }, info.live && !link ? 'Make a new link' : 'Create task link');
+      make.addEventListener('click', busy(make, async () => { const r = await api(`${base}/link`, { method: 'POST', body: { renew: info.live && !link } }); draw(r.link); }));
+      holder.replaceChildren(window.SocialDeskAssign.linkCard({ title: `Send to ${t.assignee.name}`, link,
+        hint: `${t.assignee.name} opens it on a phone or computer, without signing in, and answers: done, partly done or could not do it, with a comment or a voice message. You see it here and on Home.${info.viewed_at ? ` Opened on ${new Date(info.viewed_at).toLocaleString('en-CA')}` : ''}`,
+        noLink: h('div', {}, h('p', { class: 'hint' }, info.live ? 'A link was made earlier. For safety it is shown only when it is made: make a new link to copy it (the old one stops working).' : `Make a link to send to ${t.assignee.name} in WhatsApp, Messenger, email or any app.`), make) }));
+    };
+    draw(info.link);
+    return holder;
   }
 
   async function teamTask({ company, main, r }) {
@@ -587,9 +532,34 @@
     const can = (a) => ({ start: mine && ['assigned', 'returned'].includes(t.status), submit: mine && ['assigned', 'in_progress', 'returned'].includes(t.status),
       approve: manage && t.status === 'awaiting_approval', return: manage && ['awaiting_approval', 'completed'].includes(t.status),
       cancel: manage && ['assigned', 'in_progress', 'awaiting_approval', 'returned'].includes(t.status), reopen: manage && t.status === 'cancelled' })[a];
+    // The receiver's answer: one choice and a message, the same as on the task link page.
+    const answerCard = (() => {
+      if (!mine || !['assigned', 'in_progress', 'returned'].includes(t.status)) return null;
+      const choice = h('div', { class: 'choices-app' }, window.SocialDeskAssign.ANSWERS.map(([v, l], i) => h('label', { class: 'choice-app' }, h('input', { type: 'radio', name: 'ans', value: v, checked: i === 0 }), l)));
+      const text = h('textarea', { id: 'ans_text', placeholder: 'What you did, what is left, or why' });
+      const o = h('div');
+      const att = window.SocialDeskAssign.attachBox({ id: 'ans_file', max: 25 * 1024 * 1024, maxVideo: 100 * 1024 * 1024, link: true });
+      const send = h('button', { class: 'primary' }, 'Send my answer');
+      send.addEventListener('click', busy(send, async () => {
+        const v = choice.querySelector('input:checked')?.value;
+        try {
+          const fl = await att.pick();
+          const link = att.link();
+          if (['partial', 'failed'].includes(v) && !text.value.trim()) throw new Error('Please write what was done and what is left, or why.');
+          if (v === 'comment' && !text.value.trim() && !fl && !link) throw new Error('Write a comment, attach a file or paste a link.');
+          if (fl) await uploadRaw(`${base}/files`, fl);
+          if (link) await api(`${base}/links`, { method: 'POST', body: { link } });
+          if (v === 'comment' && !text.value.trim()) { render(); return; }
+          if (v === 'comment') await api(`${base}/replies`, { method: 'POST', body: { text: text.value } });
+          else await api(`${base}/action`, { method: 'POST', body: { action: v === 'done' ? 'submit' : v, text: text.value, version: t.version } });
+          render();
+        } catch (e) { o.replaceChildren(notice('error', e.message)); }
+      }));
+      return h('div', { class: 'card command' }, h('h2', {}, 'Your answer'), choice, h('label', { for: 'ans_text' }, 'Message — type or speak'), text, voice(text, 'Speak'), att, o, h('div', { class: 'row' }, send),
+        h('p', { class: 'hint' }, 'Partly done and could-not-do-it need a short reason. A file is optional.'));
+    })();
     const actions = [
       can('start') && act('Start', 'start'),
-      can('submit') && act('Send for approval', 'submit', { ask: 'What did you do? (optional)', cls: 'primary' }),
       can('approve') && act('Approve', 'approve', { cls: 'primary' }),
       can('return') && act('Return with changes…', 'return', { ask: 'What needs to change?', required: true }),
       can('cancel') && act('Cancel task', 'cancel', { ask: 'Reason (optional)', cls: 'danger' }),
@@ -598,7 +568,7 @@
     const msg = h('textarea', { id: 'rm', placeholder: 'Write an update or a question' });
     const send = h('button', {}, 'Add message');
     send.addEventListener('click', busy(send, async () => { try { await api(`${base}/replies`, { method: 'POST', body: { text: msg.value } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
-    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.txt,.mp3,.m4a,.webm,.wav,audio/*' });
+    const file = h('input', { type: 'file', id: 'tf', accept: '.pdf,.png,.jpg,.jpeg,.webp,.heic,.txt,.docx,.xlsx,.mp3,.m4a,.webm,.wav,audio/*' });
     const up = h('button', {}, 'Attach');
     up.addEventListener('click', busy(up, async () => {
       const fl = file.files[0]; if (!fl) return;
@@ -607,35 +577,47 @@
     }));
     add(main, h('div', { class: 'row' }, h('a', { href: `#/c/${company.id}/team` }, '← All tasks')),
       h('h1', {}, t.title, ' ', ...taskBadges(t)),
-      h('p', { class: 'sub-title' }, `For ${t.assignee.name} · from ${t.created_by}${t.due_on ? ` · deadline ${t.due_on}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      h('p', { class: 'sub-title' }, `From ${t.sender?.name ?? t.created_by} to ${t.assignee.name}${t.due_on ? ` · deadline ${t.due_on}${t.due_time ? ` ${t.due_time}` : ''}` : ' · no deadline'}${t.project ? ` · ${t.project}` : ''}`),
+      manage && !['completed', 'cancelled'].includes(t.status) ? await taskLinkCard(company, t, base) : null,
+      answerCard,
       t.notes ? h('div', { class: 'card' }, t.notes) : null,
       out, h('div', { class: 'row' }, actions),
       company.role !== 'viewer' ? h('div', { class: 'card' }, h('h2', {}, 'Messages and files'), h('label', { for: 'rm' }, 'Message — type or speak'), msg, voice(msg, 'Speak'), h('div', { class: 'row' }, send, h('span', { class: 'spacer' }), file, up),
         h('p', { class: 'hint' }, 'Files: PDF, image, text or a voice recording you made (up to 10 MB). Recording inside the app is not offered yet; use your phone\'s recorder and attach the file.')) : null,
-      t.files.length ? h('div', { class: 'card' }, h('h2', {}, 'Attached'), h('ul', {}, t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${Math.ceil(f.size / 1024)} KB`)))) : null,
-      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'), h('td', {}, e.kind), h('td', {}, e.text)))))));
+      (() => {
+        const links = t.history.filter((e) => e.kind === 'link' && /^https:\/\//.test(e.text));
+        if (!t.files.length && !links.length) return null;
+        const hide = (f) => { const b = h('button', { class: 'danger small' }, 'Delete from my list'); b.addEventListener('click', busy(b, async () => {
+          if (!confirm(`Remove "${f.name}" from your list? The other side keeps their copy.`)) return;
+          try { await api(`${base}/files/${f.id}/hide`, { method: 'POST', body: {} }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+        })); return b; };
+        return h('div', { class: 'card' }, h('h2', {}, 'Files and links'), h('ul', {},
+          t.files.map((f) => h('li', {}, h('a', { href: `${base}/files/${f.id}` }, f.name), ` · ${f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.ceil(f.size / 1024)} KB`} `, hide(f),
+            f.mime.startsWith('audio/') ? h('div', {}, h('audio', { controls: true, preload: 'none', src: `${base}/files/${f.id}` })) : null,
+            f.mime.startsWith('video/') ? h('div', {}, h('video', { controls: true, preload: 'none', playsinline: true, src: `${base}/files/${f.id}`, style: 'max-width:100%;max-height:360px' })) : null)),
+          links.map((e) => h('li', {}, h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text), ` · link from ${e.user ?? '—'}`))),
+          h('p', { class: 'hint' }, 'Delete removes a file from your list only. The other side keeps it; when both sides have removed it, it is deleted to free space.'));
+      })(),
+      h('div', { class: 'card' }, h('h2', {}, 'History'), h('table', {}, h('tbody', {}, t.history.map((e) => h('tr', {}, h('td', {}, new Date(e.created_at).toLocaleString('en-CA')), h('td', {}, e.user ?? '—'),
+        h('td', {}, h('span', { class: `badge ${['partial', 'failed'].includes(e.kind) ? 'overdue' : e.kind === 'submit' ? 'issued' : ''}` }, window.SocialDeskAssign.OUTCOME[e.kind] ?? e.kind)), h('td', {}, e.kind === 'link' && /^https:\/\//.test(e.text) ? h('a', { href: e.text, target: '_blank', rel: 'noopener noreferrer' }, e.text) : e.text)))))));
   }
 
   async function teamReport({ company, main }) {
-    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can see the weekly report.')); return; }
-    const from = h('input', { type: 'date', id: 'rf', value: (() => { const d = new Date(); d.setDate(d.getDate() - 6); return d.toLocaleDateString('en-CA'); })() });
-    const to = h('input', { type: 'date', id: 'rt', value: today() });
+    if (!['owner', 'admin', 'manager'].includes(company.role)) { add(main, notice('info', 'Only managers can see the team report.')); return; }
     const box = h('div');
-    const load = async () => {
+    const load = async (p) => {
       try {
-        const r = await api(`/api/companies/${company.id}/team/report?from=${from.value}&to=${to.value}`);
+        const r = await api(`/api/companies/${company.id}/team/report?from=${p.from}&to=${p.to}`);
         box.replaceChildren(
-          h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.overdue_now, 'Overdue now')),
-          h('h2', {}, 'By person'), h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
-            h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))),
-          h('h2', {}, 'Sales follow-up'), h('div', { class: 'tiles' }, tile(r.sales.quotes_issued, 'Quotes issued'), tile(r.sales.invoices_issued, 'Invoices issued'), tile(money(r.sales.invoiced_cents), 'Invoiced (not void)'), tile(money(r.sales.payments_recorded_cents), `Payments recorded (${r.sales.payments_recorded})`)),
-          h('ul', { class: 'hint' }, r.notes.map((n) => h('li', {}, n))));
+          h('div', { class: 'tiles' }, tile(r.tasks.assigned, 'Tasks assigned'), tile(r.tasks.completed, 'Tasks completed'), tile(r.tasks.returned, 'Returned for changes'), tile(r.tasks.partly_done, 'Reported partly done'), tile(r.tasks.could_not, 'Could not be done'), tile(r.tasks.overdue_now, 'Overdue now')),
+          h('h2', {}, 'By person'), r.tasks.by_person.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Person', 'Assigned', 'Completed', 'Partly done', 'Could not', 'Open now', 'Overdue now'].map((x) => h('th', {}, x)))),
+            h('tbody', {}, r.tasks.by_person.map((p) => h('tr', {}, h('td', {}, p.name), h('td', { class: 'num' }, p.assigned), h('td', { class: 'num' }, p.completed), h('td', { class: 'num' }, p.partly_done ?? 0), h('td', { class: 'num' }, p.could_not ?? 0), h('td', { class: 'num' }, p.open), h('td', { class: 'num' }, p.overdue))))) : h('p', { class: 'hint' }, 'No tasks yet.'),
+          h('p', { class: 'hint' }, 'Counts come only from tasks recorded in Social Desk for this company. "Open now" and "Overdue now" are today\'s numbers, whatever the period.'));
       } catch (e) { box.replaceChildren(notice('error', e.message)); }
     };
-    from.addEventListener('change', load); to.addEventListener('change', load);
-    add(main, h('h1', {}, 'Weekly report'), h('p', { class: 'sub-title' }, 'Built only from what is recorded in Social Desk for this company.'),
-      h('div', { class: 'row card' }, h('div', {}, h('label', { for: 'rf' }, 'From'), from), h('div', {}, h('label', { for: 'rt' }, 'To'), to)), box);
-    await load();
+    const bar = window.SocialDeskAssign.periodBar({ id: 'rp', start: 'week', onChange: load });
+    add(main, h('h1', {}, 'Team report'), h('p', { class: 'sub-title' }, 'Team Work Center only: tasks assigned, done, returned, partly done and not done, for the period you choose.'), bar, box);
+    bar.start();
   }
 
   // ---------- Website Content Management ----------
@@ -1179,56 +1161,80 @@
   }
 
   // ---------- Settings ----------
-  async function viewSettings({ company, main }) {
-    add(main, h('h1', {}, 'Settings'), h('p', { class: 'sub-title' }, company.name));
-    const isAdmin = ['owner', 'admin'].includes(company.role);
-    if (company.role === 'owner') {
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Download every quote, invoice, customer and payment of this company as JSON.'),
-        h('a', { href: `/api/companies/${company.id}/export`, download: 'social-desk-export.json' }, 'Export company data')));
-    }
-    if (!company.licence_active) return;
-    const c = await api(`/api/companies/${company.id}`);
-    const out = h('div');
+  // Company profile: only the company name is required. Phone and email are also printed on quotes and invoices.
+  function profileCard(company, c, isAdmin) {
+    const split = !c.phone && !c.email && c.contact ? { email: c.contact.match(/[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/)?.[0] ?? '', phone: c.contact.replace(/[^\s@·,;]+@[^\s@·,;]+\.[^\s@·,;]+/, '').replace(/^[\s·,;]+|[\s·,;]+$/g, '') } : {};
     const fs = {};
-    const f = (k, l, attrs = {}) => { fs[k] = attrs.textarea ? h('textarea', { id: k, value: c[k] ?? '', disabled: !isAdmin }) : h('input', { id: k, value: c[k] ?? '', disabled: !isAdmin }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: k }, l), fs[k]); };
-    const pos = h('select', { id: 'logo_position', disabled: !isAdmin }, ['left', 'centre', 'right'].map((p) => h('option', { value: p, selected: c.logo_position === p }, p)));
+    const f = (k, l, attrs = {}) => { fs[k] = h('input', { id: `p_${k}`, value: c[k] || split[k] || '', disabled: !isAdmin, type: attrs.type ?? 'text', autocomplete: attrs.ac ?? 'off' }); return h('div', { class: attrs.full ? 'full' : '' }, h('label', { for: `p_${k}` }, l), fs[k]); };
+    const out = h('div');
     const save = h('button', { class: 'primary', disabled: !isAdmin }, 'Save company profile');
     save.addEventListener('click', busy(save, async () => {
       try {
-        const body = Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value]));
-        await api(`/api/companies/${company.id}`, { method: 'PUT', body: { ...body, logo_position: pos.value } });
+        await api(`/api/companies/${company.id}`, { method: 'PUT', body: Object.fromEntries(Object.entries(fs).map(([k, el]) => [k, el.value])) });
         me = await api('/api/me');
-        out.replaceChildren(notice('ok', 'Saved. New documents use these details; issued PDFs are unchanged.'));
+        out.replaceChildren(notice('ok', 'Saved.'));
       } catch (e) { out.replaceChildren(notice('error', e.message)); }
     }));
-    add(main, h('div', { class: 'card' }, h('h2', {}, 'Company profile (printed on quotes and invoices)'),
-      h('div', { class: 'grid2' }, f('legal_name', 'Legal name *'), f('trading_name', 'Trading name'), f('address', 'Address'), f('contact', 'Contact email / phone'),
-        f('gst_hst', 'GST/HST registration (verified)'), f('pst', 'PST registration'), f('qst', 'QST registration'), f('rst', 'RST registration'),
-        f('place_of_supply', 'Usual place of supply'), f('timezone', 'Time zone'), f('default_terms', 'Default terms', { textarea: true }), f('payment_instructions', 'Default payment instructions', { textarea: true }),
-        h('div', {}, h('label', { for: 'logo_position' }, 'Logo position'), pos)), out, h('div', { class: 'row' }, save)));
-
+    const logo = h('div', { class: 'profile-logo' }, c.has_logo ? h('img', { src: `/api/companies/${company.id}/logo?${Date.now()}`, alt: 'Company logo' }) : h('span', { class: 'hint' }, 'No logo'));
+    let upload = null;
     if (isAdmin) {
-      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', id: 'logo', 'aria-label': 'Company logo' });
+      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', id: 'p_logo' });
       const lo = h('div');
-      const up = h('button', {}, 'Upload logo');
-      up.addEventListener('click', busy(up, async () => {
-        const fl = file.files[0];
-        if (!fl) return;
+      file.addEventListener('change', async () => {
+        const fl = file.files[0]; if (!fl) return;
+        if (fl.size > 5_000_000) { lo.replaceChildren(notice('error', 'Use a PNG or JPEG of 5 MB or less.')); return; }
         const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(fl); });
         try { await api(`/api/companies/${company.id}/logo`, { method: 'POST', body: { logo_b64: b64 } }); render(); } catch (e) { lo.replaceChildren(notice('error', e.message)); }
-      }));
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Company logo'), c.has_logo ? h('img', { src: `/api/companies/${company.id}/logo?${Date.now()}`, alt: 'Current logo', height: '60' }) : h('p', { class: 'hint' }, 'No logo yet.'),
-        h('div', { class: 'row' }, file, up), lo, h('p', { class: 'hint' }, 'PNG or JPEG, up to 5 MB. Used on newly issued documents only.')));
+      });
+      upload = h('div', {}, h('label', { for: 'p_logo' }, 'Logo (PNG or JPEG, up to 5 MB)'), file, lo);
+    }
+    return h('div', { class: 'card' }, h('h2', {}, 'Company profile'), h('p', { class: 'hint' }, 'Only the company name is required.'),
+      h('div', { class: 'row profile-logo-row' }, logo, upload),
+      h('div', { class: 'grid2' }, f('legal_name', 'Company name *', { full: true, ac: 'organization' }), f('owner_name', 'Owner', { ac: 'name' }), f('phone', 'Phone', { type: 'tel', ac: 'tel' }),
+        f('email', 'Email', { type: 'email', ac: 'email' }), f('address', 'Address', { ac: 'street-address' })),
+      out, h('div', { class: 'row' }, save));
+  }
 
-      const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
-      const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices (INV)'), h('option', { value: 'quote' }, 'Quotes (QT)'));
-      const startN = h('input', { id: 'sn', placeholder: 'e.g. 42', inputmode: 'numeric' });
-      const so = h('div');
-      const setb = h('button', {}, 'Set next number');
-      setb.addEventListener('click', busy(setb, async () => { try { await api(`/api/companies/${company.id}/sequences`, { method: 'PUT', body: { kind: kind.value, year: year.value, start: startN.value } }); so.replaceChildren(notice('ok', 'Saved. Numbers already used are skipped automatically.')); } catch (e) { so.replaceChildren(notice('error', e.message)); } }));
-      add(main, h('div', { class: 'card' }, h('h2', {}, 'Continue your numbering'), h('p', { class: 'hint' }, 'Moving from another system? Set the next number so your sequence continues.'),
-        h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'sk' }, 'Document type'), kind), h('div', {}, h('label', { for: 'sy' }, 'Year'), year), h('div', {}, h('label', { for: 'sn' }, 'Next number'), startN)), so, setb));
+  // Quotes & Invoices → Invoice settings: what only quotes and invoices need (tax numbers, terms, numbering).
+  async function billingSettings({ company, main }) {
+    const isAdmin = ['owner', 'admin'].includes(company.role);
+    const c = await api(`/api/companies/${company.id}`);
+    const gst = h('input', { id: 'gst_hst', value: c.gst_hst ?? '', disabled: !isAdmin, placeholder: '9 digits, or 123456789RT0001' });
+    const prov = h('select', { id: 'province', disabled: !isAdmin }, Object.entries(INV.PROVINCES).map(([k, [name, lbl, rate]]) => h('option', { value: k, selected: (c.province || 'ON') === k }, `${name} — ${lbl} ${rate}%`)));
+    const terms = h('textarea', { id: 'default_terms', value: c.default_terms ?? '', disabled: !isAdmin, placeholder: 'e.g. Pay by e-Transfer to billing@yourcompany.ca within 14 days.' });
+    const out = h('div');
+    const save = h('button', { class: 'primary', disabled: !isAdmin }, 'Save invoice settings');
+    save.addEventListener('click', busy(save, async () => {
+      try { await api(`/api/companies/${company.id}`, { method: 'PUT', body: { gst_hst: gst.value, province: prov.value, default_terms: terms.value } }); out.replaceChildren(notice('ok', 'Saved. Issued documents keep the details they were issued with.')); }
+      catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('a', { href: `#/c/${company.id}/billing` }, '← Quotes & Invoices'), h('h1', {}, 'Invoice settings'),
+      h('p', { class: 'sub-title' }, 'Used only on quotes and invoices. Your company name, address, phone, email and logo come from Settings → Company profile.'),
+      h('div', { class: 'card' }, h('div', { class: 'grid2' },
+        h('div', {}, h('label', { for: 'province' }, 'Your province (sets the GST/HST rate)'), prov),
+        h('div', {}, h('label', { for: 'gst_hst' }, 'GST/HST number — only if you are registered'), gst),
+        h('div', { class: 'full' }, h('label', { for: 'default_terms' }, 'Default notes and payment terms (printed; you can change them on each document)'), terms)),
+        h('p', { class: 'hint' }, 'Not registered for GST/HST? Leave the number empty: your documents are made without tax.'), out, h('div', { class: 'row' }, save)));
+    if (!isAdmin) return;
+    const year = h('input', { id: 'sy', value: String(new Date().getFullYear()), inputmode: 'numeric' });
+    const kind = h('select', { id: 'sk' }, h('option', { value: 'invoice' }, 'Invoices (INV)'), h('option', { value: 'quote' }, 'Quotes (QT)'));
+    const startN = h('input', { id: 'sn', placeholder: 'e.g. 42', inputmode: 'numeric' });
+    const so = h('div');
+    const setb = h('button', {}, 'Set next number');
+    setb.addEventListener('click', busy(setb, async () => { try { await api(`/api/companies/${company.id}/sequences`, { method: 'PUT', body: { kind: kind.value, year: year.value, start: startN.value } }); so.replaceChildren(notice('ok', 'Saved. Numbers already used are skipped automatically.')); } catch (e) { so.replaceChildren(notice('error', e.message)); } }));
+    add(main, h('div', { class: 'card' }, h('h2', {}, 'Continue your numbering'), h('p', { class: 'hint' }, 'Moving from another system? Set the next number so your sequence continues.'),
+      h('div', { class: 'grid3' }, h('div', {}, h('label', { for: 'sk' }, 'Document type'), kind), h('div', {}, h('label', { for: 'sy' }, 'Year'), year), h('div', {}, h('label', { for: 'sn' }, 'Next number'), startN)), so, setb));
+  }
 
+  async function viewSettings({ company, main }) {
+    add(main, h('h1', {}, 'Settings'), h('p', { class: 'sub-title' }, company.name));
+    const isAdmin = ['owner', 'admin'].includes(company.role);
+    const exportCard = company.role === 'owner' ? h('div', { class: 'card' }, h('h2', {}, 'Your data'), h('p', { class: 'hint' }, 'Download every quote, invoice, customer and payment of this company as JSON.'),
+      h('a', { href: `/api/companies/${company.id}/export`, download: 'social-desk-export.json' }, 'Export company data')) : null;
+    if (!company.licence_active) { add(main, exportCard); return; }
+    const c = await api(`/api/companies/${company.id}`);
+    add(main, profileCard(company, c, isAdmin));
+    if (isAdmin) {
       const members = await api(`/api/companies/${company.id}/members`);
       const invs = await api(`/api/companies/${company.id}/invitations`);
       const email = h('input', { id: 'ie', type: 'email' });
@@ -1249,13 +1255,14 @@
             h('td', {}, x.used_at ? 'accepted' : x.revoked_at ? 'revoked' : Date.parse(x.expires_at) < Date.now() ? 'expired' : 'open'),
             h('td', {}, !x.used_at && !x.revoked_at ? h('button', { class: 'danger', onclick: async () => { await api(`/api/companies/${company.id}/invitations/${x.id}/revoke`, { method: 'POST', body: {} }); render(); } }, 'Revoke') : null))))) : null));
     }
+    add(main, exportCard);
     if (company.role === 'owner') {
       const nm = h('input', { id: 'nc' });
-      const add = h('button', {}, 'Add company');
+      const addCo = h('button', {}, 'Add company');
       const ao = h('div');
-      add.addEventListener('click', busy(add, async () => { try { const r = await api('/api/companies', { method: 'POST', body: { legal_name: nm.value } }); me = await api('/api/me'); go(r.id, 'settings'); } catch (e) { ao.replaceChildren(notice('error', e.message)); } }));
+      addCo.addEventListener('click', busy(addCo, async () => { try { const r = await api('/api/companies', { method: 'POST', body: { legal_name: nm.value } }); me = await api('/api/me'); go(r.id, 'settings'); } catch (e) { ao.replaceChildren(notice('error', e.message)); } }));
       add(main, h('div', { class: 'card' }, h('h2', {}, 'Another business'), h('p', { class: 'hint' }, 'Each company keeps separate customers, numbering, documents and people.'),
-        h('label', { for: 'nc' }, 'Legal name'), nm, ao, h('div', { class: 'row' }, add)));
+        h('label', { for: 'nc' }, 'Company name'), nm, ao, h('div', { class: 'row' }, addCo)));
     }
   }
 

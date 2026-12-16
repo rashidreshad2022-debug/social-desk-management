@@ -23,8 +23,10 @@
   function attach(field, { label = 'Speak' } = {}) {
     const status = el('span', { class: 'voice-status', role: 'status', 'aria-live': 'polite' });
     if (!Recognition) {
-      status.textContent = 'Voice: use the microphone key on your keyboard (iPhone, Android, Mac dictation).';
-      return el('div', { class: 'voice' }, status);
+      // No speech recognition in this browser: the button opens the keyboard, whose own 🎤 key types what you say.
+      const kb = el('button', { type: 'button', class: 'voice-btn', title: 'Speak instead of typing' }, `🎤 ${label}`);
+      kb.addEventListener('click', () => { field.focus(); status.textContent = 'Tap the 🎤 key on your keyboard and speak (for Dari, switch the keyboard to Persian first). Your words appear here to check.'; });
+      return el('div', { class: 'voice' }, kb, status);
     }
     const lang = el('select', { 'aria-label': 'Voice language', class: 'voice-lang' }, ...LANGS.map(([v, l]) => { const o = el('option', { value: v }, l); if (v === pref()) o.selected = true; return o; }));
     lang.addEventListener('change', () => save(lang.value));

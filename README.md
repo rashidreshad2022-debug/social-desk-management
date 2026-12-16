@@ -13,7 +13,7 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 | Module | Working now | Still needs your accounts |
 |---|---|---|
 | Quotes & Invoices | Chat + Dashboard, PDF with logo, numbering, payments | — |
-| Team Work Center | Quick Assign, employee tasks, approve/return, files, weekly report | — |
+| Team Work Center | Quick Assign, employee tasks, approve/return, files, team report (today, week, month, year or chosen dates) | — |
 | Website Content Management | AI article drafts, WordPress connect, section allow-list, approval, send; or no website connected: approve, publish yourself, record it | test on a real WordPress site |
 | Email Desk | drafts, review, approval, one-click draft in your own Gmail (never sent by Social Desk), or open in your mail app | your Google OAuth client + refresh token (gmail.compose) |
 | Posts & Scheduling | drafts, 7-day plan, calendar, DST-safe times, approval | Buffer connection |
@@ -107,3 +107,30 @@ Open the printed link and choose a password. Then:
 - Passwords are hashed with scrypt. Sessions last 12 hours and use HttpOnly + SameSite=Strict cookies. Every change needs a CSRF token. After 5 failed sign-ins, the account is locked for 5 minutes.
 - Nothing is sent or published by this phase. Invitation links are displayed for you to share yourself.
 - This phase does not claim legal e-signing, payment collection, tax advice or Canadian data residency.
+
+## Home page (both editions)
+
+Both editions share one Home page and layout: `shared/home.js` and `shared/home.css`, copied into `public/` and the Claude edition's `app/` by `npm run build` (a test checks the copies are current).
+
+- **Overview** for this week, this month, any year or all years: tasks completed, videos produced, posts published, overdue tasks, each compared with the previous period.
+- **Your workspace:** the seven tools with live counts (unpaid invoices, open tasks, items in progress, posts ready to post, listings live).
+- **Settings & connections:** company profile and logo, connection states, everything waiting for approval (each opens the item; nothing is approved from Home), quick links.
+- **Reports:** completed work per week, month or year (all sections or one), recent activity, a report by section for the chosen period (new, completed, waiting, open, overdue, payments recorded), task status, and **Download report** (CSV).
+- **Client feedback:** recorded by managers (typed or spoken), with the average rating.
+- **Search** in the header across every section's records; the bell counts items waiting for approval; on phones a bottom tab bar (Home, Tools, Approvals, Reports, Settings).
+
+Home page data: the web edition serves `GET /api/companies/<id>/home` (staff get only their own tasks) and `POST /api/companies/<id>/feedback`; the Claude edition builds the same data from its live database, so every number updates as records change.
+
+## Quotes and invoices (both editions)
+
+- **One simple form** (`shared/invoice.js`): customer name (the only required customer field), email or phone, address (optional), date, due date, items (description, quantity, price), one tax choice for the whole document, and notes/payment terms. Missing required fields turn red and a banner lists them; nothing is saved until they are filled.
+- **Tax:** "No tax (not registered)" or GST/HST at the rate of the company's province (Invoice settings). Charging GST/HST needs the GST/HST number before issuing. PST, RST and QST are not added by this form.
+- **Send to customer:** after issuing, copy a message for WhatsApp or email (opened on your own device; nothing is sent by Social Desk) or download the PDF.
+  - **Web edition:** a customer link (`/d/<token>`). The customer opens it without an account, sees the document and PDF, and accepts or declines a quote, or confirms an invoice. Opening and answers appear on the document, in Activity and in the Home reports. A new link replaces the old one; voiding stops it. Set `SD_BASE_URL` so links use your public address, and `SD_SECRET_KEY` so a link can be shown again later.
+  - **Claude edition:** the page lives in the owner's Claude account, which customers cannot open, so there is no customer link. Send the PDF or the message, then record the customer's answer on the document.
+
+## Quick Assign by voice, and task links (both editions)
+
+- **Quick Assign** (`shared/assign.js`): one sentence, typed or spoken, in English or Dari/Persian, fills the form live: person (matched by name in either script), task, project, deadline day and time ("by December 18 at 4 pm", "تا ۱۸ دسامبر ساعت ۴ بعد از ظهر", "tomorrow", "پنجشنبه", "in 3 days"). Anything it cannot tell stays red. The whole sentence is kept as the notes. Fields you change by hand are not overwritten.
+- **Task link — web edition:** on the task page, "Create task link", then "Copy task link" and paste it in any app. The person opens `/t/<token>` on any phone or computer without signing in, sees the task and deadline, and answers Done / Partly done / Could not do it / Just a comment, with text and an optional voice message (recorded in the page or attached). Done sends the task for approval; partly done and could-not-do-it need a reason and appear on Home under "Waiting for approval" and in the bell.
+- **Task link — Claude edition:** the link opens the task inside the app (`#team-item--<id>`), so it works for colleagues you shared the app with (Contributor) and gave a role in Settings → People. Paste the app's own link once in Settings → "Link to this app". They answer the same way (voice by dictation or an attached voice note).
