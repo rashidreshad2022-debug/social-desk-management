@@ -1,0 +1,25 @@
+/* Social Desk Studio: poster and short video panel (shared by both editions). */
+.st-panel { border: 1px solid var(--line, #d9e1e8); border-radius: 14px; padding: 14px; margin: 12px 0; background: var(--card, #fff); }
+.st-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.st-head h3 { margin: 0; font-size: 17px; }
+.st-grid { display: grid; grid-template-columns: minmax(200px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.st-preview { display: grid; gap: 8px; }
+.st-canvas { width: 100%; height: auto; border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .15); background: #eee; }
+.st-side { display: grid; gap: 10px; min-width: 0; }
+.st-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.st-fields label { display: block; font-size: 13px; margin-bottom: 3px; }
+.st-full { grid-column: 1 / -1; }
+.st-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.st-tick { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 600; margin: 0; }
+.st-tick input { width: auto; margin: 0; }
+.st-swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.st-swatch { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
+.st-swatch[aria-pressed="true"] { outline: 3px solid var(--focus, #2563eb); outline-offset: 2px; }
+.st-out:empty { display: none; }
+.st-out { font-size: 14px; }
+.st-player { width: 100%; max-width: 260px; border-radius: 10px; background: #000; display: block; margin-bottom: 8px; }
+@media (max-width: 760px) {
+  .st-grid { grid-template-columns: minmax(0, 1fr); }
+  .st-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.st-fields input, .st-fields textarea { width: 100%; box-sizing: border-box; }

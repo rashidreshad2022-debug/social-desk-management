@@ -9,7 +9,9 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 **Working now:** login, multiple companies, roles and invitations, and **Quotes & Invoices** (Chat + Dashboard, PDF with logo).
 **Also working now:** **Team Work Center** (Quick Assign by typing or speaking, a board per person, comments, due dates); **Email Desk** (Gmail; see below); a Home page with weekly / monthly / yearly reports (2016 to the current year, new years appear automatically), the 7 tools, and Settings & connections.
 
-**Planned:** Website Content (Phase 2); Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
+**Posts & Scheduling (live):** say or type what a post is about, adding “with a poster” or “with a reel” (Dari: «با عکس», «ویدیو»). Social Desk writes the caption and hashtags (with Claude when `ANTHROPIC_API_KEY` is set, otherwise from your words) and designs a poster (PNG: square, 4:5, 9:16 or wide) and a short vertical video (about 10–15 seconds, MP4 or WebM) in the browser (`public/studio.js`). You choose channels and time, send for review and approve the exact version; any later edit cancels the approval. Social Desk does not post by itself: download the poster or video, copy the caption and post it, then record the link with “I posted it”.
+
+**Planned:** Website Content (Phase 2); Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
 
 ## Requirements
 
