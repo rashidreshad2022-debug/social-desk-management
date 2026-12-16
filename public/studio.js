@@ -42,7 +42,7 @@ window.SocialDeskStudio = (() => {
     const words = first.split(' ');
     // "Winter sale: 15% off …" → headline "Winter sale", the rest under it.
     const cut = first.match(/^(.{4,60}?)\s*[:：—–-]\s+(.+)$/u);
-    const head = cut && cut[1].split(' ').length <= 8 ? cut[1] : words.length > 9 ? words.slice(0, 8).join(' ') : first.replace(/[.!?؟]$/, '');
+    const head = cut && cut[1].split(' ').length <= 8 ? cut[1] : words.length > 9 ? words.slice(0, 8).join(' ') : first.replace(/[.!]$/, '');
     const rest = cut && cut[1].split(' ').length <= 8 ? [cut[2], ...sentences.slice(1)].join(' ') : sentences.slice(1).join(' ') || (words.length > 9 ? words.slice(8).join(' ') : '');
     const headline = clip(head, 60);
     const sub = clip(rest, 110);
@@ -223,13 +223,17 @@ window.SocialDeskStudio = (() => {
     const side = rtl ? 'right' : 'left';
     if (s.art === 'photo') {
       if (s.layout === 'bold' || wide) {
+        // Full photo, with the words in large white type on a deep band of the theme colour at the bottom.
         cover(ctx, opts.art, 0, 0, W, H);
-        const g = ctx.createLinearGradient(0, H * 0.3, 0, H);
-        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.55, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,.85)');
+        const dark = th.ink === '#ffffff' ? th.bg[0] : '#1c1917';
+        const rgb = (a) => { const n = parseInt(dark.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+        const g = ctx.createLinearGradient(0, H * (wide ? 0.25 : 0.5), 0, H);
+        g.addColorStop(0, rgb(0)); g.addColorStop(0.35, rgb(0.78)); g.addColorStop(0.6, rgb(0.96)); g.addColorStop(1, rgb(1));
         ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-        textBlock(ctx, s, th, { x: pad, y: H * 0.42, w: W - pad * 2, h: H * 0.58 - m * 0.15 }, { m, align: side, anchor: 'bottom', ink: '#ffffff', maxHead: Math.round(m * 0.1) });
+        const top = H * (wide ? 0.4 : H / W > 1.6 ? 0.6 : 0.58);
+        textBlock(ctx, s, th, { x: pad, y: top, w: W - pad * 2, h: H - top - m * 0.13 }, { m, align: wide ? side : 'center', anchor: 'bottom', ink: '#ffffff', subInk: 'rgba(255,255,255,.88)', maxHead: Math.round(m * (wide ? 0.1 : 0.115)), maxSub: Math.round(m * 0.045) });
         badge(ctx, W, H, th, s.badge);
-        brandRow(ctx, W, H, '#ffffff', opts.brand, opts.logo);
+        brandRow(ctx, W, H, 'rgba(255,255,255,.85)', opts.brand, opts.logo);
         return;
       }
       const ph = H * (H / W > 1.6 ? 0.58 : 0.6);
@@ -570,8 +574,8 @@ window.SocialDeskStudio = (() => {
       out.textContent = spec.style === 'cartoon' ? 'Making a cartoon picture for this post…' : 'Making a picture for this post…';
       making = (async () => {
         try {
-          const r = await opts.makePicture({ ...spec, picture: spec.picture || `${spec.headline}. ${spec.sub}` });
-          if (r?.kind === 'image' && r.data) spec = normalize({ ...spec, photo: await shrinkSrc(r.data), art: 'photo' });
+          const r = await opts.makePicture({ ...spec, picture: spec.picture || `${spec.headline}. ${spec.sub}`, format });
+          if (r?.kind === 'image' && r.data) { spec = normalize({ ...spec, photo: await shrinkSrc(r.data), art: 'photo', layout: 'bold' }); layout.value = 'bold'; }
           else if (r?.svg && safeSvg(r.svg)) spec = normalize({ ...spec, svg: safeSvg(r.svg), art: 'ai' });
           else throw new Error('The picture could not be made. Press “New picture” to try again.');
           await artReady(); changed();

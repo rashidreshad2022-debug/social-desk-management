@@ -1071,7 +1071,7 @@
       if (!st.spec) st.spec = ST.fromPost({ text: text.value, hashtags: tags.value });
       studioBox.replaceChildren(ST.panel({ spec: st.spec, media: st.media, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
         onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }), autoVideo,
-        makePicture: data.ai_ready || data.image_ready ? (sp) => api(`${base}/picture`, { method: 'POST', body: { picture: sp.picture, style: sp.style } }) : null }));
+        makePicture: data.ai_ready || data.image_ready ? (sp) => api(`${base}/picture`, { method: 'POST', body: { picture: sp.picture, style: sp.style, format: sp.format } }) : null }));
     };
     text.addEventListener('change', () => { if (!st.touched && !p?.design?.headline) { st.spec = null; drawStudio(); } });
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
