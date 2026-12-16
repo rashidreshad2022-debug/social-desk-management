@@ -25,7 +25,8 @@ window.SocialDeskStudio = (() => {
   const POSTER_WORDS = /\b(images?|photos?|pictures?|posters?|flyers?|banners?|graphics?|visuals?)\b|عکس|تصویر|پوستر|بنر|اعلان|گرافیک|فوتو/i;
   const CARTOON_WORDS = /\b(cartoons?|cartoony|animated|animation|comic|illustrat\w*|drawing|drawn|anime|kawaii)\b|کارتون|کارتونی|کارتونیک|انیمیشن|نقاشی|کمیک/i;
   // "make it a cartoon" → cartoon picture; anything else → a real-looking photo.
-  const pictureStyle = (text) => (CARTOON_WORDS.test(String(text ?? '')) ? 'cartoon' : 'photo');
+  const NOT_CARTOON = /\b(?:not|no|non|without|never)[\s-]+(?:an?\s+|a\s+)?(?:cartoon\w*|animated|animation|comic\w*|drawing|drawn|illustrat\w*)|(?:نه|بدون|غیر)\s*(?:\S+\s+)?(?:کارتون\S*|انیمیشن\S*|نقاشی\S*|کمیک\S*)|(?:کارتون\S*|نقاشی\S*)\s+(?:نباشد|نباشه|نه|نکن\S*|نساز\S*)/gi;
+  const pictureStyle = (text) => (CARTOON_WORDS.test(String(text ?? '').replace(NOT_CARTOON, ' ')) ? 'cartoon' : 'photo');
   const VIDEO_WORDS = /\b(videos?|reels?|clips?|shorts|tiktok|animation)\b|ویدیو|ویدئو|ریل|ریلز|کلیپ|فیلم/i;
 
   // What the request asks for: "post with a photo" → poster; "make a reel" → video.
@@ -68,7 +69,9 @@ window.SocialDeskStudio = (() => {
   const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   // Search words for a real photo, when Claude has not written them: from the subject of the post.
   const QUERY = { interview: 'job interview office', team: 'business team meeting', space: 'rocket launch space', airplane: 'airplane flight sky', sale: 'shopping bags store', food: 'cafe coffee food', home: 'modern house windows', education: 'students classroom', nature: 'green nature landscape', celebration: 'celebration party', delivery: 'delivery truck parcels', tech: 'smartphone laptop app', health: 'doctor clinic patient' };
-  const pickArt = (text) => { const sc = SCN(); if (!sc) return 'none'; return sc.pick(text) ?? 'team'; };
+  // No stand-in drawings: until a real photo (or a cartoon that was asked for) is there, the poster is a clean design.
+  const pickArt = () => 'none';
+  const subjectOf = (text) => SCN()?.pick(text) ?? null;
 
   // Keeps a spec (from Claude, a template or a stored record) within safe sizes and known choices.
   function normalize(d = {}) {
@@ -94,7 +97,7 @@ window.SocialDeskStudio = (() => {
       ...(photo ? { photo } : {}),
       picture: clip(s.picture, 400),
       style: s.style === 'cartoon' ? 'cartoon' : 'photo',
-      query: clip(s.query, 80) || QUERY[art] || '',
+      query: clip(s.query, 80) || QUERY[subjectOf(`${headline} ${sub} ${scenes.join(' ')}`)] || '',
       ...(photo && s.credit && /^https:\/\/(www\.)?pexels\.com\//.test(String(s.credit.url ?? '')) ? { credit: { name: clip(s.credit.name, 80), url: String(s.credit.url).slice(0, 300) } } : {}),
     };
   }
@@ -604,9 +607,9 @@ window.SocialDeskStudio = (() => {
       try { spec = normalize({ ...spec, photo: await shrinkPhoto(f), art: 'photo', credit: null }); artReady(); showCredit(); changed(); out.textContent = 'Your photo is on the poster. The words sit on a dark band so they stay readable.'; } catch (e) { out.textContent = e.message; }
     });
     const photoBtn = el('button', { type: 'button', onclick: () => fileIn.click() }, '📷 Use my own photo');
-    const noneBtn = el('button', { type: 'button' }, spec.art === 'none' ? 'Show the picture' : 'No picture');
+    const noneBtn = el('button', { type: 'button' }, spec.art === 'none' && (spec.photo || spec.svg) ? 'Show the picture' : 'No picture');
     noneBtn.addEventListener('click', () => {
-      spec = normalize({ ...spec, art: spec.art === 'none' ? (spec.photo ? 'photo' : spec.svg ? 'ai' : '') : 'none' });
+      spec = normalize({ ...spec, art: spec.art === 'none' ? (spec.photo ? 'photo' : spec.svg ? 'ai' : 'none') : 'none' });
       noneBtn.textContent = spec.art === 'none' ? 'Show the picture' : 'No picture';
       artReady(); showCredit(); changed();
     });
@@ -647,7 +650,7 @@ window.SocialDeskStudio = (() => {
           el('div', { class: 'st-row' }, pngBtn, vidBtn, copyBtn), out, videoBox)));
     redraw();
     showCredit();
-    const auto = opts.editable && opts.makePicture && !spec.svg && !spec.photo && spec.art !== 'none';
+    const auto = opts.editable && opts.makePicture && !spec.svg && !spec.photo && !spec.noPicture;
     const first = auto ? artReady().then(() => makePic()) : artReady();
     if (opts.autoVideo && media.video) first.then(() => makeVideo());
     return wrapEl;
