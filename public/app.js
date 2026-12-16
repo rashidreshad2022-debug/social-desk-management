@@ -1042,7 +1042,7 @@
       add(main, h('h2', {}, day === 'none' ? 'Not scheduled' : new Date(`${day}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })),
         h('ul', { class: 'post-list' }, list.map((p) => {
           const thumb = h('canvas', { class: 'post-thumb', 'aria-hidden': 'true' });
-          if (window.SocialDeskStudio) window.SocialDeskStudio.drawPoster(thumb, p.design?.headline ? p.design : window.SocialDeskStudio.fromPost(p), { format: 'square', brand: '' });
+          if (window.SocialDeskStudio) window.SocialDeskStudio.paint(thumb, p.design?.headline ? p.design : window.SocialDeskStudio.fromPost(p), { format: 'square', brand: '' });
           return h('li', {}, h('a', { href: link(p.id) }, thumb, h('span', { class: 'post-main' }, h('strong', {}, p.text.slice(0, 120)), h('span', { class: 'hint' }, `${plannedText(p)} · ${p.channels.join(', ')}`),
             h('span', { class: 'row' }, h('span', { class: `badge ${PSTAT[p.status][1]}` }, PSTAT[p.status][0]), p.media.poster ? h('span', { class: 'chip' }, '🖼 Poster') : null, p.media.video ? h('span', { class: 'chip' }, '🎬 Reel') : null))));
         })));
@@ -1066,11 +1066,12 @@
     const recount = () => { const n = [...`${text.value}${tags.value ? ` ${tags.value}` : ''}`].length; count.textContent = `${n} characters${chans.X?.checked ? ' · X allows 280' : ''}`; count.classList.toggle('late', !!chans.X?.checked && n > 280); };
     [text, tags].forEach((x) => x.addEventListener('input', recount)); Object.values(chans).forEach((c) => c.addEventListener('change', recount)); recount();
     const studioBox = h('div');
-    const drawStudio = () => {
+    const drawStudio = (autoVideo = false) => {
       if (!ST) { studioBox.replaceChildren(notice('warn', 'The poster studio could not load. Reload the page.')); return; }
       if (!st.spec) st.spec = ST.fromPost({ text: text.value, hashtags: tags.value });
       studioBox.replaceChildren(ST.panel({ spec: st.spec, media: st.media, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
-        onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }) }));
+        onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }), autoVideo,
+        drawArt: data.ai_ready ? (sp) => api(`${base}/art`, { method: 'POST', body: { about: `${sp.headline}. ${sp.sub}\n${text.value}` } }).then((r) => r.svg) : null }));
     };
     text.addEventListener('change', () => { if (!st.touched && !p?.design?.headline) { st.spec = null; drawStudio(); } });
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
@@ -1082,9 +1083,9 @@
         text.value = d.text; tags.value = d.hashtags; recount();
         st.media = { poster: d.media.poster || st.media.poster, video: d.media.video || st.media.video };
         st.spec = d.design?.headline ? d.design : null; st.touched = false;
-        drawStudio();
+        drawStudio(st.media.video);
         const what = [st.media.poster ? 'a poster' : '', st.media.video ? 'a short video' : ''].filter(Boolean).join(' and ');
-        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below` : ''}. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
+        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. Pick a design and a picture below, or use your own photo. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
       } catch (e) { bout.replaceChildren(notice('error', e.message)); }
     }));
     const out = h('div');

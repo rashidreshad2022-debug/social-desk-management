@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from '../server.mjs';
 import { createInvitation } from '../lib/auth.mjs';
-import { templatePost, wantsMedia, normalizeDesign } from '../lib/posts.mjs';
+import { templatePost, wantsMedia, normalizeDesign, safeSvg } from '../lib/posts.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-posts-'));
 let server, base;
@@ -100,4 +100,25 @@ test('posts check channels and X length, and stay inside roles and companies', a
   assert.equal((await vic.req('GET', `/api/companies/${coA}/posts`)).status, 200, 'viewers can read');
   assert.ok([403, 404].includes((await bob.req('GET', `/api/companies/${coA}/posts/${p.id}`)).status), 'other company is refused');
   assert.equal((await bob.req('GET', `/api/companies/${coB}/posts/${p.id}`)).status, 404);
+});
+
+test('poster pictures: built-in scenes, safe drawings and small photos are kept; anything else is dropped', async () => {
+  const base = { headline: 'We are hiring', sub: '', cta: '', badge: '', theme: 'indigo', layout: 'bold', scenes: [] };
+  assert.equal(normalizeDesign({ ...base, art: 'interview' }).art, 'interview');
+  assert.equal(normalizeDesign({ ...base, art: 'unicorn' }).art, undefined);
+  const ok = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000"><defs><linearGradient id="a"><stop offset="0" stop-color="#fff"/></linearGradient></defs><circle cx="500" cy="500" r="400" fill="url(#a)"/><path d="M0 0h10"/></svg>';
+  assert.equal(safeSvg(ok), ok);
+  assert.deepEqual(normalizeDesign({ ...base, art: 'ai', svg: ok }).svg, ok);
+  for (const bad of ['<svg><script>alert(1)</script></svg>', '<svg onload="x()"></svg>', '<svg><image href="https://x"/></svg>', '<svg><a href="#"><rect/></a></svg>',
+    '<svg><rect fill="url(https://x/y)"/></svg>', '<svg><foreignObject/></svg>', '<svg><rect style="fill:red"/></svg>', '<!DOCTYPE svg><svg></svg>']) assert.equal(safeSvg(bad), '', bad);
+  assert.equal(normalizeDesign({ ...base, art: 'ai', svg: '<svg><script/></svg>' }).art, undefined);
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+  assert.equal(normalizeDesign({ ...base, art: 'photo', photo }).photo, photo);
+  assert.equal(normalizeDesign({ ...base, art: 'photo', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }).art, undefined);
+  // Without Claude switched on, drawing a picture says so instead of failing silently.
+  const r = await alice.req('POST', `/api/companies/${coA}/posts/art`, { about: 'an employer interviewing a candidate' });
+  assert.equal(r.status, 409);
+  const saved = await alice.req('POST', `/api/companies/${coA}/posts`, { text: 'We are hiring', hashtags: '', channels: ['Instagram'], tz: 'America/Toronto', media: { poster: true, video: false }, design: { ...base, art: 'photo', photo } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.design.photo, photo);
 });
