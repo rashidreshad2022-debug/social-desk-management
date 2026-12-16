@@ -10,9 +10,10 @@ import { aiConfig } from './lib/ai.mjs';
 import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
+import { handlePosts } from './lib/posts.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js' };
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/studio.js': 'studio.js', '/studio.css': 'studio.css' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];
@@ -21,7 +22,7 @@ const MODULES = [
   { key: 'team', name: 'Team Work Center', state: 'live', phase: 2 },
   { key: 'website', name: 'Website Content Management', state: 'planned', phase: 2 },
   { key: 'email', name: 'Email Desk', state: 'live', phase: 3 },
-  { key: 'posts', name: 'Posts & Scheduling', state: 'planned', phase: 3 },
+  { key: 'posts', name: 'Posts & Scheduling', state: 'live', phase: 3 },
   { key: 'marketplace', name: 'Marketplace', state: 'planned', phase: 3 },
   { key: 'video', name: 'Video Editing', state: 'planned', phase: 3 },
 ];
@@ -245,6 +246,11 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       if (r === undefined) throw new HttpError(404, 'Not found.');
       return send(200, r);
     }
+    if (sub.startsWith('/posts')) {
+      const r = await handlePosts({ db, env, user, company, sub, method: req.method, json, url });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
+    }
     if (sub.startsWith('/email')) {
       const r = await handleEmail({ db, env, user, company, sub, method: req.method, json, url, base: baseOf(req) });
       if (r === undefined) throw new HttpError(404, 'Not found.');
@@ -344,7 +350,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; object-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
       await handle(req, res);
     } catch (e) {

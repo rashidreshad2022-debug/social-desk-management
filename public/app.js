@@ -148,7 +148,7 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, posts: viewPosts, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
@@ -491,7 +491,7 @@
     ['team', 'Team Work Center', 'Assign work to your team and follow it.', 'TW'],
     ['website', 'Website Content', 'Articles and pages for your website.', 'WC'],
     ['email', 'Email Desk', 'Find email, sort the inbox, reply with drafts.', 'ED'],
-    ['posts', 'Posts & Scheduling', 'Plan and schedule social posts.', 'PS'],
+    ['posts', 'Posts & Scheduling', 'Captions, hashtags, posters and short videos.', 'PS'],
     ['marketplace', 'Marketplace', 'Listings and buyer replies.', 'MP'],
     ['video', 'Video Editing', 'Upload, cut and render videos.', 'VE'],
   ];
@@ -1017,6 +1017,140 @@
     marketplace: ['Marketplace', 'Listing drafts and buyer reply templates arrive in Phase 3. No automatic posting.'],
     video: ['Video Editing', 'Upload, cut-list review and background rendering arrive in Phase 3.'],
   };
+  // ---------- Posts & Scheduling: caption, hashtags, poster and short video, plan, review, approve ----------
+  const PSTAT = { draft: ['Draft', 'draft'], ready_for_review: ['Ready for review', 'overdue'], approved: ['Approved · post it now', 'issued'], done: ['Posted', 'paid'], cancelled: ['Cancelled', 'planned'] };
+  const saveFile = async (name, blob) => { const u = URL.createObjectURL(blob); const a = h('a', { href: u, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); };
+  const caption = (p) => `${p.text}${p.hashtags ? `\n\n${p.hashtags}` : ''}`;
+  const plannedText = (p) => (p.planned_at ? `${new Date(`${p.planned_at}:00`).toLocaleString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${p.tz}` : 'Not scheduled');
+  const studioFormat = (p) => ((p.channels ?? []).some((c) => /TikTok|YouTube Shorts/.test(c)) && !(p.channels ?? []).some((c) => /Instagram|Facebook/.test(c)) ? 'story' : 'square');
+
+  async function viewPosts(ctx) {
+    const { company, main, r } = ctx;
+    const base = `/api/companies/${company.id}/posts`;
+    const link = (...p) => `#/c/${company.id}/posts${p.length ? `/${p.join('/')}` : ''}`;
+    const data = await api(base);
+    const [a, b] = r.rest;
+    if (a === 'new') { postEditor(ctx, data, null, link); return; }
+    if (a) { const p = await api(`${base}/${a}`); if (b === 'edit') postEditor(ctx, data, p, link); else postItem(ctx, data, p, link); return; }
+    add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Posts & Scheduling'),
+      h('p', { class: 'sub-title' }, 'Say what the post is about — add “with a poster” or “with a reel” — and Social Desk writes the caption and hashtags and designs the poster and short video. You approve, then post it yourself.')),
+    data.can_write ? h('a', { class: 'button-link primary big', href: link('new') }, '+ New post') : null));
+    if (!data.posts.length) { add(main, h('div', { class: 'card empty' }, data.can_write ? 'No posts yet. Press “+ New post”.' : 'No posts yet.')); return; }
+    const days = {};
+    for (const p of data.posts) (days[p.planned_at ? p.planned_at.slice(0, 10) : 'none'] ||= []).push(p);
+    for (const [day, list] of Object.entries(days)) {
+      add(main, h('h2', {}, day === 'none' ? 'Not scheduled' : new Date(`${day}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })),
+        h('ul', { class: 'post-list' }, list.map((p) => {
+          const thumb = h('canvas', { class: 'post-thumb', 'aria-hidden': 'true' });
+          if (window.SocialDeskStudio) window.SocialDeskStudio.drawPoster(thumb, p.design?.headline ? p.design : window.SocialDeskStudio.fromPost(p), { format: 'square', brand: '' });
+          return h('li', {}, h('a', { href: link(p.id) }, thumb, h('span', { class: 'post-main' }, h('strong', {}, p.text.slice(0, 120)), h('span', { class: 'hint' }, `${plannedText(p)} · ${p.channels.join(', ')}`),
+            h('span', { class: 'row' }, h('span', { class: `badge ${PSTAT[p.status][1]}` }, PSTAT[p.status][0]), p.media.poster ? h('span', { class: 'chip' }, '🖼 Poster') : null, p.media.video ? h('span', { class: 'chip' }, '🎬 Reel') : null))));
+        })));
+    }
+  }
+
+  function postEditor({ company, main }, data, p, link) {
+    const base = `/api/companies/${company.id}/posts`;
+    if (!data.can_write) { add(main, notice('info', 'Only owners, admins and managers write posts.')); return; }
+    const ST = window.SocialDeskStudio;
+    const st = { spec: p?.design?.headline ? p.design : null, media: { ...(p?.media ?? { poster: false, video: false }) } };
+    const brief = h('textarea', { id: 'pb', rows: 3, placeholder: 'e.g. Post about our winter sale: 15% off insulation kits until Jan 10, with a poster and a short reel' });
+    const bout = h('div');
+    const chans = Object.fromEntries(data.channels.map((c) => [c, h('input', { type: 'checkbox', id: `ch_${c.replace(/\W/g, '')}`, checked: (p?.channels ?? []).includes(c) })]));
+    const text = h('textarea', { id: 'pt', rows: 5, value: p?.text ?? '' });
+    const tags = h('input', { id: 'ph', value: p?.hashtags ?? '', placeholder: '#WinterSale #Toronto' });
+    const when = h('input', { id: 'pw', type: 'datetime-local', value: p?.planned_at ?? '' });
+    const tz = h('input', { id: 'pz', value: p?.tz ?? data.tz });
+    const camp = h('input', { id: 'pc', value: p?.campaign ?? '' });
+    const count = h('span', { class: 'hint' });
+    const recount = () => { const n = [...`${text.value}${tags.value ? ` ${tags.value}` : ''}`].length; count.textContent = `${n} characters${chans.X?.checked ? ' · X allows 280' : ''}`; count.classList.toggle('late', !!chans.X?.checked && n > 280); };
+    [text, tags].forEach((x) => x.addEventListener('input', recount)); Object.values(chans).forEach((c) => c.addEventListener('change', recount)); recount();
+    const studioBox = h('div');
+    const drawStudio = () => {
+      if (!ST) { studioBox.replaceChildren(notice('warn', 'The poster studio could not load. Reload the page.')); return; }
+      if (!st.spec) st.spec = ST.fromPost({ text: text.value, hashtags: tags.value });
+      studioBox.replaceChildren(ST.panel({ spec: st.spec, media: st.media, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
+        onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }) }));
+    };
+    text.addEventListener('change', () => { if (!st.touched && !p?.design?.headline) { st.spec = null; drawStudio(); } });
+    const draftBtn = h('button', { class: 'primary' }, 'Draft it');
+    draftBtn.addEventListener('click', busy(draftBtn, async () => {
+      if (!brief.value.trim()) { brief.focus(); return; }
+      bout.replaceChildren(notice('info', data.ai_ready ? 'Claude is writing the post and designing the poster…' : 'Filling in what you said…'));
+      try {
+        const d = await api(`${base}/draft`, { method: 'POST', body: { brief: brief.value, channels: Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n) } });
+        text.value = d.text; tags.value = d.hashtags; recount();
+        st.media = { poster: d.media.poster || st.media.poster, video: d.media.video || st.media.video };
+        st.spec = d.design?.headline ? d.design : null; st.touched = false;
+        drawStudio();
+        const what = [st.media.poster ? 'a poster' : '', st.media.video ? 'a short video' : ''].filter(Boolean).join(' and ');
+        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below` : ''}. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
+      } catch (e) { bout.replaceChildren(notice('error', e.message)); }
+    }));
+    const out = h('div');
+    const saveBtn = h('button', { class: 'primary' }, p ? 'Save changes' : 'Save draft');
+    saveBtn.addEventListener('click', busy(saveBtn, async () => {
+      const body = { text: text.value, hashtags: tags.value, channels: Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n), planned_at: when.value || null, tz: tz.value.trim(), campaign: camp.value,
+        media: st.media, design: ST ? ST.normalize(st.spec ?? ST.fromPost({ text: text.value, hashtags: tags.value })) : {}, ...(p ? { version: p.version } : {}) };
+      try {
+        const saved = await api(p ? `${base}/${p.id}` : base, { method: p ? 'PUT' : 'POST', body });
+        location.hash = link(saved.id);
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    add(main, h('a', { href: link() }, '← Posts & Scheduling'), h('h1', {}, p ? 'Edit post' : 'New post'),
+      p?.status === 'approved' ? notice('warn', 'Saving changes cancels the approval; the post goes back to draft.') : null,
+      h('section', { class: 'card compose' }, h('label', { for: 'pb' }, 'What is the post about? Type or speak — say “with a poster” or “with a reel” to get them designed.'),
+        h('div', { class: 'finder' }, brief, micButton(brief), draftBtn), bout),
+      h('section', { class: 'card' },
+        h('fieldset', { class: 'chans' }, h('legend', {}, 'Channels *'), data.channels.map((c) => h('label', { class: 'row', for: chans[c].id }, chans[c], c))),
+        h('label', { for: 'pt' }, 'Post text (caption) *'), text, micButton(text), count,
+        h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ph' }, 'Hashtags'), tags), h('div', {}, h('label', { for: 'pc' }, 'Campaign'), camp),
+          h('div', {}, h('label', { for: 'pw' }, 'Planned date and time'), when), h('div', {}, h('label', { for: 'pz' }, 'Time zone'), tz)),
+        studioBox, out, h('div', { class: 'row' }, saveBtn, h('a', { class: 'button-link', href: p ? link(p.id) : link() }, 'Cancel'))));
+    drawStudio();
+  }
+
+  function postItem({ company, main }, data, p, link) {
+    const base = `/api/companies/${company.id}/posts/${p.id}`;
+    const ST = window.SocialDeskStudio;
+    const out = h('div');
+    const act = (label, action, cls, confirmText) => {
+      const b = h('button', { class: cls ?? '' }, label);
+      const run = async (extra = {}) => { await api(`${base}/status`, { method: 'POST', body: { action, ...extra } }); render(); };
+      b.addEventListener('click', () => {
+        if (action === 'done') {
+          const url = h('input', { type: 'url', placeholder: 'https://… (optional)', 'aria-label': 'Link to the published post' });
+          const dlg = h('dialog', { 'aria-labelledby': 'pdh' });
+          const o = h('div');
+          const ok = h('button', { class: 'primary' }, 'Record as posted');
+          const close = () => { dlg.close(); dlg.remove(); };
+          ok.addEventListener('click', busy(ok, async () => { try { await run({ url: url.value.trim() }); close(); } catch (e) { o.replaceChildren(notice('error', e.message)); } }));
+          dlg.append(h('h2', { id: 'pdh' }, 'Did you post it?'), h('p', {}, 'Paste the link of the published post if you have it. Social Desk did not post it itself.'), url, o, h('div', { class: 'row' }, ok, h('button', { onclick: close }, 'Cancel')));
+          document.body.append(dlg); dlg.showModal(); return;
+        }
+        if (confirmText) { sendDialog(confirmText, [['Channels', p.channels.join(', ')], ['When', plannedText(p)], ['Poster / video', [p.media.poster ? 'Poster' : '', p.media.video ? 'Short video' : ''].filter(Boolean).join(' + ') || 'Text only']], label, () => run()); return; }
+        run().catch((e) => out.replaceChildren(notice('error', e.message)));
+      });
+      return b;
+    };
+    const w = data.can_write;
+    add(main, h('a', { href: link() }, '← Posts & Scheduling'),
+      h('h1', {}, p.text.slice(0, 80), ' ', h('span', { class: `badge ${PSTAT[p.status][1]}` }, PSTAT[p.status][0])),
+      h('p', { class: 'hint' }, `${plannedText(p)} · ${p.channels.join(', ')}${p.campaign ? ` · ${p.campaign}` : ''}`),
+      p.approved_at ? h('p', { class: 'hint' }, `Approved on ${when(p.approved_at)}${p.approved_current ? '' : ' (changed since: approve again)'}`) : null,
+      p.status === 'done' ? notice('ok', `Recorded as posted on ${when(p.done_at)}${p.done_url ? ` · ${p.done_url}` : ''}. Social Desk did not post it itself.`) : null,
+      p.status === 'approved' ? notice('info', `To post: ${[p.media.poster ? 'download the poster' : '', p.media.video ? 'make and download the short video' : ''].filter(Boolean).join(', ') || 'copy the caption'}${p.media.poster || p.media.video ? ', copy the caption with hashtags' : ''}, and post them together on ${p.channels.join(', ')}. Then press “I posted it”.`) : null,
+      out,
+      ST ? ST.panel({ spec: p.design?.headline ? p.design : ST.fromPost(p), media: p.media, editable: false, format: studioFormat(p), brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null, save: saveFile, caption: () => caption(p) }) : null,
+      h('section', { class: 'card' }, h('h2', { class: 'tight' }, 'Caption'), h('pre', { class: 'caption' }, caption(p))),
+      w ? h('div', { class: 'row' },
+        ['draft', 'ready_for_review', 'approved'].includes(p.status) ? h('a', { class: 'button-link', href: link(p.id, 'edit') }, 'Edit') : null,
+        p.status === 'draft' ? act('Send for review', 'review', 'primary') : null,
+        p.status === 'ready_for_review' ? act('Approve this exact version', 'approve', 'primary', 'Approve this post?') : null,
+        p.approved_current ? act('I posted it', 'done', 'primary') : null,
+        ['draft', 'ready_for_review', 'approved'].includes(p.status) ? act('Cancel post', 'cancel', 'danger') : null) : null);
+  }
+
   async function viewPlanned({ r, main }) {
     const [title, text] = PLANNED[r.module] ?? ['Not found', 'This page does not exist.'];
     add(main, h('h1', {}, title, ' ', h('span', { class: 'badge planned' }, 'Not available yet')), h('div', { class: 'card' }, h('p', {}, text)));
