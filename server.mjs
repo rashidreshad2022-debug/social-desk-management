@@ -5,6 +5,10 @@ import { openDb, id, now, tx, audit } from './lib/db.mjs';
 import * as auth from './lib/auth.mjs';
 import * as billing from './lib/billing.mjs';
 import { computeTotals } from './lib/money.mjs';
+import { gmailConfig } from './lib/gmail.mjs';
+import { aiConfig } from './lib/ai.mjs';
+import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
+import { overview } from './lib/overview.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js' };
@@ -15,7 +19,7 @@ const MODULES = [
   { key: 'billing', name: 'Quotes & Invoices', state: 'live', phase: 1 },
   { key: 'team', name: 'Team Work Center', state: 'planned', phase: 2 },
   { key: 'website', name: 'Website Content Management', state: 'planned', phase: 2 },
-  { key: 'email', name: 'Email Desk', state: 'planned', phase: 3 },
+  { key: 'email', name: 'Email Desk', state: 'live', phase: 3 },
   { key: 'posts', name: 'Posts & Scheduling', state: 'planned', phase: 3 },
   { key: 'marketplace', name: 'Marketplace', state: 'planned', phase: 3 },
   { key: 'video', name: 'Video Editing', state: 'planned', phase: 3 },
@@ -42,8 +46,11 @@ async function body(req, limit) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid JSON.'); }
 }
 
-export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL } = {}) {
+export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL, env: envIn = process.env } = {}) {
   const db = openDb(dbFile);
+  // Mailbox tokens are encrypted with SD_SECRET_KEY; Gmail and Claude are only used when their keys are set.
+  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn) };
+  const baseOf = (req) => (baseUrl ?? `http://${req.headers.host}`).replace(/\/$/, '');
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
   const membership = (userId, companyId) => db.prepare(`SELECT m.role, c.*, w.licence_status, w.licence_expires_at, w.owner_user_id
@@ -75,6 +82,13 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       return res.end(await readFile(new URL(file, PUBLIC)));
     }
     if (path === '/healthz') return send(200, { ok: true });
+    if (path === '/oauth/google/callback' && req.method === 'GET') {
+      // Google returns here after the person allows access. The single-use state (stored server-side) ties it to them.
+      const r = await oauthCallback(db, env, { base: baseOf(req), code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
+      const to = r.companyId ? `/#/c/${r.companyId}/email?notice=${encodeURIComponent(r.message)}` : `/#/?notice=${encodeURIComponent(r.message)}`;
+      res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     if (!path.startsWith('/api/')) throw new HttpError(404, 'Not found.');
 
     // Cross-site writes are refused: same-site cookie, Origin check, and a per-session CSRF token.
@@ -222,6 +236,14 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
         recent: rows.slice(0, 5),
       });
     }
+    if (sub === '/overview' && req.method === 'GET') {
+      return send(200, overview(db, company, { period: url.searchParams.get('period') ?? 'month', year: url.searchParams.get('year') }));
+    }
+    if (sub.startsWith('/email')) {
+      const r = await handleEmail({ db, env, user, company, sub, method: req.method, json, url, base: baseOf(req) });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
+    }
     if (sub === '/documents' && req.method === 'GET') {
       const rows = billing.search(db, cid, { q: url.searchParams.get('q') ?? '', kind: url.searchParams.get('kind') ?? '', status: url.searchParams.get('status') ?? '' });
       return send(200, rows.map((r) => billing.present(db, r)));
@@ -330,10 +352,16 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     }
   });
   server.db = db;
+  server.env = env;
   return server;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const port = Number(process.env.PORT ?? 8080);
-  createServer().listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`Social Desk on http://127.0.0.1:${port}`));
+  const server = createServer();
+  server.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`Social Desk on http://127.0.0.1:${port}`));
+  // Daily email sorting: checks every 30 minutes and sorts each mailbox once a day after 7:00 local time. It never sends.
+  const tick = () => dailySort(server.db, server.env).catch((e) => console.error('email sort', e.message));
+  setInterval(tick, 30 * 60_000).unref();
+  setTimeout(tick, 60_000).unref();
 }
