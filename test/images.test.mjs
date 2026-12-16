@@ -37,3 +37,8 @@ test('pictures from OpenAI and Google image models come back as data URLs', asyn
   assert.deepEqual(g.seen[0].body.generationConfig.responseModalities, ['IMAGE']);
   g.s.close();
 });
+
+test('“not cartoon” asks for a photo, in English and Dari', () => {
+  for (const t of ['یک عکس واقعی، نه کارتونیک', 'not cartoon, a real photo', 'عکس طبیعی بدون نقاشی', 'realistic photo, no illustration']) assert.equal(pictureStyle(t), 'photo', t);
+  for (const t of ['make a cartoon poster', 'کارتونی بساز']) assert.equal(pictureStyle(t), 'cartoon', t);
+});
