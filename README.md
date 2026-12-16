@@ -7,9 +7,9 @@ Standalone, customer-owned edition of Social Desk, built and maintained with Cla
 A customer-owned web workspace. Each customer opens a one-time activation link, creates their own account and company, and works in the browser on desktop or phone. They never use the seller's ChatGPT, Gmail, Buffer or GitHub.
 
 **Working now:** login, multiple companies, roles and invitations, and **Quotes & Invoices** (Chat + Dashboard, PDF with logo).
-**Also working now:** **Email Desk** (Gmail; see below); a Home page with weekly / monthly / yearly reports (2016 to the current year, new years appear automatically), the 7 tools, and Settings & connections.
+**Also working now:** **Team Work Center** (Quick Assign by typing or speaking, a board per person, comments, due dates); **Email Desk** (Gmail; see below); a Home page with weekly / monthly / yearly reports (2016 to the current year, new years appear automatically), the 7 tools, and Settings & connections.
 
-**Planned:** Team Work Center and Website (Phase 2); Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
+**Planned:** Website Content (Phase 2); Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
 
 ## Requirements
 
@@ -45,6 +45,12 @@ Open the printed link and choose a password. Then:
 | `SD_GOOGLE_CLIENT_ID`, `SD_GOOGLE_CLIENT_SECRET` | Google Cloud OAuth client (type *Web application*) with the Gmail API enabled | none: Email Desk says Gmail is not set up |
 | `ANTHROPIC_API_KEY` | Optional. Claude writes reply drafts and "Write with AI" emails. Without it, editable templates are used | off |
 | `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |
+
+## Team Work Center
+
+- **Quick Assign:** type or say one sentence, e.g. "Sara: call Atlas Travel about the invoice by Friday, urgent" or in Dari "Omid باید پرده‌ها را تا پنجشنبه نصب کند فوری". Social Desk fills in the person, task, due date and priority; nothing is saved until *Assign task*.
+- **Who can do what:** owners, admins and managers assign work to anyone and edit any task. Staff see everything, create tasks for themselves, move their own tasks (To do, Doing, Blocked, Done) and comment. Viewers read only.
+- **Board:** filter by person or *My tasks*; late tasks are marked. Finished tasks stay on the board for 30 days and are counted in the Home reports.
 
 ## Email Desk
 
