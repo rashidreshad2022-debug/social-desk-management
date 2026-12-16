@@ -118,7 +118,7 @@
     ['home', 'Home'],
     ['billing', 'Quotes & Invoices', [['chat', 'Chat'], ['', 'Dashboard']]],
     ['team', 'Team Work Center'], ['website', 'Website Content Management'], ['email', 'Email Desk'],
-    ['posts', 'Posts & Scheduling'], ['marketplace', 'Marketplace'], ['video', 'Video Editing'],
+    ['posts', 'Posts & Scheduling', [['', 'Posts'], ['library', 'Photo library']]], ['marketplace', 'Marketplace'], ['video', 'Video Editing'],
     ['|', 'Workspace'], ['connections', 'Connections'], ['approvals', 'Approvals'], ['activity', 'Activity'], ['settings', 'Settings'],
   ];
 
@@ -1028,13 +1028,14 @@
     const { company, main, r } = ctx;
     const base = `/api/companies/${company.id}/posts`;
     const link = (...p) => `#/c/${company.id}/posts${p.length ? `/${p.join('/')}` : ''}`;
-    const data = await api(base);
     const [a, b] = r.rest;
+    if (a === 'library') { await photoLibrary(ctx, link); return; }
+    const data = await api(base);
     if (a === 'new') { postEditor(ctx, data, null, link); return; }
     if (a) { const p = await api(`${base}/${a}`); if (b === 'edit') postEditor(ctx, data, p, link); else postItem(ctx, data, p, link); return; }
     add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Posts & Scheduling'),
       h('p', { class: 'sub-title' }, 'Say what the post is about — add “with a poster” or “with a reel” — and Social Desk writes the caption and hashtags and designs the poster and short video. You approve, then post it yourself.')),
-    data.can_write ? h('a', { class: 'button-link primary big', href: link('new') }, '+ New post') : null));
+    h('div', { class: 'row' }, h('a', { class: 'button-link', href: link('library') }, '🖼 Photo library'), data.can_write ? h('a', { class: 'button-link primary big', href: link('new') }, '+ New post') : null)));
     if (!data.posts.length) { add(main, h('div', { class: 'card empty' }, data.can_write ? 'No posts yet. Press “+ New post”.' : 'No posts yet.')); return; }
     const days = {};
     for (const p of data.posts) (days[p.planned_at ? p.planned_at.slice(0, 10) : 'none'] ||= []).push(p);
@@ -1047,6 +1048,46 @@
             h('span', { class: 'row' }, h('span', { class: `badge ${PSTAT[p.status][1]}` }, PSTAT[p.status][0]), p.media.poster ? h('span', { class: 'chip' }, '🖼 Poster') : null, p.media.video ? h('span', { class: 'chip' }, '🎬 Reel') : null))));
         })));
     }
+  }
+
+  // Photo library: the company's own real photos. Claude looks at each one and writes what it shows, and for every
+  // post picks the one that fits best for the poster and the short video.
+  async function photoLibrary({ company, main }, link) {
+    const base = `/api/companies/${company.id}/posts/photos`;
+    const ST = window.SocialDeskStudio;
+    const data = await api(base);
+    const out = h('div');
+    const files = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: true, id: 'lib_files', class: 'st-file', 'aria-label': 'Choose photos' });
+    const addBtn = h('button', { class: 'primary big', onclick: () => files.click() }, '📷 Add photos');
+    files.addEventListener('change', async () => {
+      const list = [...files.files].slice(0, 30);
+      files.value = '';
+      if (!list.length || !ST) return;
+      addBtn.disabled = true;
+      let done = 0; const bad = [];
+      for (const f of list) {
+        out.replaceChildren(notice('info', `Adding photo ${done + 1} of ${list.length}${data.ai_ready ? ' — Claude is looking at it…' : '…'}`));
+        try { await api(base, { method: 'POST', body: { data: await ST.shrinkPhoto(f), name: f.name } }); done += 1; } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+      }
+      addBtn.disabled = false;
+      render();
+      if (bad.length) setTimeout(() => alert(`Some photos were not added:\n${bad.join('\n')}`), 50);
+    });
+    add(main, h('a', { href: link() }, '← Posts & Scheduling'),
+      h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Photo library'),
+        h('p', { class: 'sub-title' }, `Add real photos of your business: your office, team, shop, products, work you did, or free photos you downloaded (for example from pexels.com). ${data.ai_ready ? 'Claude looks at each photo and writes what it shows; for every post it picks the one that fits best and puts it on the poster and the short video.' : 'Write what each photo shows; for every post Social Desk picks the one whose words fit best and puts it on the poster and the short video.'}`)),
+      data.can_write ? h('div', {}, addBtn, files) : null),
+      out,
+      !data.can_write ? notice('info', 'Only owners, admins and managers add photos here.') : null,
+      !data.photos.length ? h('div', { class: 'card empty' }, 'No photos yet. Add 10 to 50 photos: the more you add, the better each post’s photo fits.') : null,
+      h('ul', { class: 'lib-grid' }, data.photos.map((p) => {
+        const ta = h('textarea', { rows: 3, 'aria-label': 'What this photo shows', value: p.description, readonly: !data.can_write, placeholder: 'What this photo shows, e.g. our manager talks with a job candidate in the office' });
+        ta.addEventListener('change', async () => { try { await api(`${base}/${p.id}`, { method: 'PUT', body: { description: ta.value, tags: p.tags } }); out.replaceChildren(notice('ok', 'Saved.')); } catch (e) { out.replaceChildren(notice('error', e.message)); } });
+        const rm = h('button', { class: 'danger' }, 'Remove');
+        rm.addEventListener('click', busy(rm, async () => { if (!confirm('Remove this photo from the library?')) return; await api(`${base}/${p.id}`, { method: 'DELETE' }); render(); }));
+        return h('li', { class: 'lib-item card' }, h('img', { src: `${base}/${p.id}/image`, alt: p.description || 'Photo', loading: 'lazy' }),
+          h('label', { class: 'hint' }, 'What it shows'), ta, p.tags ? h('div', { class: 'hint' }, p.tags) : null, data.can_write ? rm : null);
+      })));
   }
 
   function postEditor({ company, main }, data, p, link) {
@@ -1071,7 +1112,7 @@
       if (!st.spec) st.spec = ST.fromPost({ text: text.value, hashtags: tags.value });
       studioBox.replaceChildren(ST.panel({ spec: st.spec, media: st.media, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
         onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }), autoVideo,
-        photoSearch: !!data.photos_ready, makePicture: data.ai_ready || data.image_ready || data.photos_ready ? (sp) => api(`${base}/picture`, { method: 'POST', body: { picture: sp.picture, query: sp.query, style: sp.style, format: sp.format, index: sp.index } }) : null }));
+        photoSearch: !!data.photos_ready, makePicture: (sp) => api(`${base}/picture`, { method: 'POST', body: { picture: sp.picture, query: sp.query, style: sp.style, format: sp.format, index: sp.index, post: `${sp.headline ?? ''}\n${text.value}`.slice(0, 1000) } }) }));
     };
     text.addEventListener('change', () => { if (!st.touched && !p?.design?.headline) { st.spec = null; drawStudio(); } });
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
@@ -1085,7 +1126,7 @@
         st.spec = d.design?.headline ? d.design : ST ? { ...ST.fromPost({ text: d.text, hashtags: d.hashtags }), style: d.style ?? 'photo' } : null; st.touched = false;
         drawStudio(st.media.video);
         const what = [st.media.poster ? 'a poster' : '', st.media.video ? 'a short video' : ''].filter(Boolean).join(' and ');
-        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. ${data.ai_ready || data.image_ready || data.photos_ready ? 'A picture that matches the post is being made below; pick a design, or use your own photo.' : 'Pick a design below, or use your own photo.'} ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
+        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. A picture that matches the post is being chosen below (from your Photo library first); pick a design, or use your own photo. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
       } catch (e) { bout.replaceChildren(notice('error', e.message)); }
     }));
     const out = h('div');

@@ -13,6 +13,7 @@ import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
 import { handlePosts } from './lib/posts.mjs';
+import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/studio.js': 'studio.js', '/scenes.js': 'scenes.js', '/studio.css': 'studio.css' };
@@ -247,6 +248,13 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       const r = handleTasks({ db, user, company, sub, method: req.method, json, url });
       if (r === undefined) throw new HttpError(404, 'Not found.');
       return send(200, r);
+    }
+    const pimg = sub.match(/^\/posts\/photos\/([0-9a-f-]{36})\/image$/);
+    if (pimg && req.method === 'GET') {
+      const r = photoBytes(db, cid, pimg[1]);
+      if (!r) throw new HttpError(404, 'Photo not found.');
+      res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=86400' });
+      return res.end(Buffer.from(r.bytes));
     }
     if (sub.startsWith('/posts')) {
       const r = await handlePosts({ db, env, user, company, sub, method: req.method, json, url });
