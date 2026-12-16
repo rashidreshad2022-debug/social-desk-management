@@ -23,3 +23,16 @@
   .st-fields { grid-template-columns: minmax(0, 1fr); }
 }
 .st-fields input, .st-fields textarea { width: 100%; box-sizing: border-box; }
+.st-sub { margin: 0; font-size: 14px; }
+.st-arts { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; max-height: 236px; overflow-y: auto; padding: 2px; }
+.st-art { display: grid; gap: 2px; justify-items: center; padding: 4px; border: 2px solid var(--line, #d9e1e8); border-radius: 10px; background: #fff; cursor: pointer; font-size: 11px; line-height: 1.2; color: #1f2937; }
+.st-art img { width: 60px; height: 60px; display: block; object-fit: cover; border-radius: 6px; }
+.st-art[aria-pressed="true"] { border-color: var(--focus, #2563eb); box-shadow: 0 0 0 2px var(--focus, #2563eb); }
+.st-art-l { text-align: center; }
+.st-none { width: 60px; height: 60px; display: grid; place-items: center; font-size: 26px; color: #94a3b8; }
+.st-file { display: none; }
+.st-warn { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin: 0; }
+.st-designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.st-design { padding: 0; border: 2px solid var(--line, #d9e1e8); border-radius: 8px; background: #fff; overflow: hidden; cursor: pointer; line-height: 0; }
+.st-design canvas { width: 100%; height: auto; display: block; }
+.st-design[aria-pressed="true"] { border-color: var(--focus, #2563eb); box-shadow: 0 0 0 2px var(--focus, #2563eb); }

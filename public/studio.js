@@ -47,24 +47,68 @@ window.SocialDeskStudio = (() => {
     const cta = clean.match(/\b(shop now|book now|order now|call us|visit us|learn more|sign up|join us|register|get yours)\b|همین حالا|تماس بگیرید|ثبت نام/i)?.[0] ?? '';
     const keys = Object.keys(THEMES);
     const scenes = sentences.slice(0, 4).map((s) => clip(s, 70));
-    return normalize({ headline, sub, badge, cta, theme: keys[hashOf(clean + hashtags) % keys.length], layout: 'bold', scenes });
+    return normalize({ headline, sub, badge, cta, theme: keys[hashOf(clean + hashtags) % keys.length], layout: 'bold', scenes, art: pickArt(`${clean} ${hashtags}`) });
   }
+  // ---------- pictures: a built-in scene, a drawing by Claude (SVG), or the person's own photo ----------
+  const SCN = () => window.SocialDeskScenes ?? null;
+  const SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'lineargradient', 'radialgradient', 'stop', 'title', 'desc']);
+  // Only plain shapes are kept: no scripts, links, styles, text, images, entities or outside addresses.
+  function safeSvg(x) {
+    const t = String(x ?? '').trim();
+    if (!/^<svg[\s>]/i.test(t) || !/<\/svg>$/i.test(t) || t.length > 60000) return '';
+    if (/<!|<\?|&|javascript:|href|\bon[a-z]+\s*=|style|<script|<text|<image|<use|<foreign|data:|@import/i.test(t)) return '';
+    if (/url\(\s*[^#\s]/i.test(t)) return '';
+    for (const m of t.matchAll(/<\/?([a-zA-Z][\w:-]*)/g)) if (!SVG_TAGS.has(m[1].toLowerCase())) return '';
+    return /xmlns=/.test(t.slice(0, 300)) ? t : t.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  const safePhoto = (p) => (typeof p === 'string' && p.length <= 290000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : '');
+  const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  const pickArt = (text) => { const sc = SCN(); if (!sc) return 'none'; return sc.pick(text) ?? 'team'; };
+
   // Keeps a spec (from Claude, a template or a stored record) within safe sizes and known choices.
   function normalize(d = {}) {
     const s = d && typeof d === 'object' ? d : {};
     const scenes = (Array.isArray(s.scenes) ? s.scenes : []).map((x) => clip(typeof x === 'string' ? x : x?.text ?? x?.title ?? '', 80)).filter(Boolean).slice(0, 5);
+    const headline = clip(s.headline, 70) || 'Your headline';
+    const sub = clip(s.sub, 140);
+    const svg = safeSvg(s.svg);
+    const photo = safePhoto(s.photo);
+    let art = String(s.art ?? '');
+    const keys = SCN()?.keys ?? [];
+    if (!(art === 'none' || (art === 'ai' && svg) || (art === 'photo' && photo) || keys.includes(art))) art = pickArt(`${headline} ${sub} ${scenes.join(' ')}`);
     return {
-      headline: clip(s.headline, 70) || 'Your headline',
-      sub: clip(s.sub, 140),
+      headline,
+      sub,
       cta: clip(s.cta, 28),
       badge: clip(s.badge, 16),
       theme: THEMES[s.theme] ? s.theme : 'indigo',
       layout: LAYOUTS[s.layout] ? s.layout : 'bold',
       scenes,
+      art,
+      ...(svg ? { svg } : {}),
+      ...(photo ? { photo } : {}),
     };
   }
+  // The picture of a spec as an image address, or null for "no picture".
+  function artSrc(spec) {
+    const s = normalize(spec);
+    if (s.art === 'none') return null;
+    if (s.art === 'photo') return s.photo;
+    if (s.art === 'ai') return svgUrl(s.svg);
+    const svg = SCN()?.svg(s.art);
+    return svg ? svgUrl(svg) : null;
+  }
+  const artCache = new Map();
+  function loadArt(spec) {
+    const src = artSrc(spec);
+    if (!src) return Promise.resolve(null);
+    if (!artCache.has(src)) {
+      if (artCache.size > 40) artCache.delete(artCache.keys().next().value);
+      artCache.set(src, new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }));
+    }
+    return artCache.get(src);
+  }
 
-  // ---------- drawing ----------
   function wrap(ctx, text, maxW) {
     const words = String(text).split(/\s+/).filter(Boolean);
     const lines = [];
@@ -126,7 +170,7 @@ window.SocialDeskStudio = (() => {
     ctx.fillText(text, left + w / 2, y + h / 2 + 1);
     return y + h;
   }
-  function brandRow(ctx, W, H, color, brand, logo) {
+  function brandRow(ctx, W, H, color, brand, logo, cx = W / 2) {
     if (!brand && !logo) return;
     const m = Math.min(W, H);
     const size = Math.round(m * 0.034);
@@ -135,12 +179,91 @@ window.SocialDeskStudio = (() => {
     const tw = brand ? ctx.measureText(brand).width : 0;
     const ls = logo ? size * 1.9 : 0;
     const total = tw + (logo ? ls + size * 0.5 : 0);
-    let x = W / 2 - total / 2;
+    let x = cx - total / 2;
     if (logo) { try { const r = Math.min(ls / logo.width, ls / logo.height); ctx.drawImage(logo, x, y - (logo.height * r) / 2, logo.width * r, logo.height * r); } catch { /* skip the logo */ } x += ls + size * 0.5; }
     if (brand) { ctx.fillStyle = color; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(brand, x, y); }
   }
 
-  // The poster itself. opts: { format, brand, logo (loaded image) }.
+  function cover(ctx, img, x, y, w, h, zoom = 1) {
+    const r = Math.max(w / img.width, h / img.height) * zoom;
+    const iw = img.width * r;
+    const ih = img.height * r;
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+    ctx.restore();
+  }
+  // Headline, accent bar, line under it and button, fitted into a box.
+  function textBlock(ctx, s, th, box, o) {
+    const m = o.m;
+    const ctaH = s.cta ? m * 0.036 * 2.1 + m * 0.03 : 0;
+    const room = Math.max(m * 0.1, box.h - ctaH - m * 0.05);
+    const hd = fit(ctx, s.headline, box.w, room * (s.sub ? 0.66 : 1), o.maxHead, 18);
+    const used = hd.lines.length * hd.size * hd.lh;
+    const sb = s.sub ? fit(ctx, s.sub, box.w, Math.max(m * 0.05, room - used), o.maxSub ?? Math.round(m * 0.04), 13, 500, 1.28) : null;
+    const blockH = used + m * 0.035 + (sb ? sb.lines.length * sb.size * sb.lh + m * 0.015 : 0) + ctaH;
+    const x = o.align === 'center' ? box.x + box.w / 2 : o.align === 'right' ? box.x + box.w : box.x;
+    let y = o.anchor === 'bottom' ? box.y + box.h - blockH : box.y + Math.max(0, (box.h - blockH) / 2);
+    y = drawLines(ctx, hd, x, y, o.align, o.ink);
+    const bw = m * 0.1;
+    ctx.fillStyle = th.accent; ctx.fillRect(o.align === 'center' ? x - bw / 2 : o.align === 'right' ? x - bw : x, y + m * 0.012, bw, m * 0.01);
+    y += m * 0.035;
+    if (sb) y = drawLines(ctx, sb, x, y + m * 0.015, o.align, o.subInk ?? o.ink);
+    if (s.cta) pill(ctx, x, y + m * 0.03, s.cta, th, Math.round(m * 0.036), o.align);
+  }
+  // A poster with a picture: the scene or drawing above (or beside) the words, or a full photo under them.
+  function drawWithArt(ctx, s, th, W, H, opts, rtl) {
+    const m = Math.min(W, H);
+    const pad = m * 0.08;
+    const wide = W / H > 1.4;
+    const side = rtl ? 'right' : 'left';
+    if (s.art === 'photo') {
+      cover(ctx, opts.art, 0, 0, W, H);
+      const g = ctx.createLinearGradient(0, H * 0.3, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.55, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,.85)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      textBlock(ctx, s, th, { x: pad, y: H * 0.42, w: W - pad * 2, h: H * 0.58 - m * 0.15 }, { m, align: side, anchor: 'bottom', ink: '#ffffff', maxHead: Math.round(m * 0.1) });
+      badge(ctx, W, H, th, s.badge);
+      brandRow(ctx, W, H, '#ffffff', opts.brand, opts.logo);
+      return;
+    }
+    let art;
+    let text;
+    let card = false;
+    if (wide) {
+      const A = H * 0.94;
+      art = { x: rtl ? m * 0.03 : W - A - m * 0.03, y: (H - A) / 2, s: A };
+      text = { x: rtl ? A + m * 0.08 : pad, y: pad * 0.8, w: W - A - pad - m * 0.08, h: H - pad * 1.6 - m * 0.06 };
+    } else if (s.layout === 'split') {
+      const top = pad * 0.9;
+      const tH = H * 0.33;
+      text = { x: pad, y: top, w: W - pad * 2, h: tH };
+      const A = Math.min(W * 0.9, H - top - tH - m * 0.11);
+      art = { x: (W - A) / 2, y: top + tH, s: A };
+    } else {
+      const story = H / W > 1.6;
+      const A = story ? W * 0.94 : Math.min(W * 0.86, H * 0.56);
+      const ay = story ? H * 0.1 : m * 0.03;
+      art = { x: (W - A) / 2, y: ay, s: A };
+      card = s.layout === 'card';
+      const ty = ay + A + (card ? 0 : m * 0.005);
+      text = { x: pad, y: ty, w: W - pad * 2, h: H - ty - m * (card ? 0.17 : 0.13) };
+    }
+    ctx.drawImage(opts.art, art.x, art.y, art.s, art.s);
+    let ink = th.ink;
+    let subInk = th.ink;
+    if (card) {
+      ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = m * 0.04;
+      roundRect(ctx, text.x - m * 0.03, text.y - m * 0.035, text.w + m * 0.06, text.h + m * 0.06, m * 0.035); ctx.fill(); ctx.shadowBlur = 0;
+      ink = '#111827'; subInk = '#374151';
+    }
+    const tall = H / W > 1.6;
+    textBlock(ctx, s, th, text, { m, align: wide ? side : 'center', ink, subInk, maxHead: Math.round(m * (wide ? 0.1 : tall ? 0.12 : 0.088)), maxSub: Math.round(m * (tall ? 0.055 : 0.04)) });
+    const bAt = wide ? { x: rtl ? W - m * 0.17 : art.x + m * 0.14, y: m * 0.17 } : s.layout === 'split' ? { x: art.x + art.s - m * 0.1, y: art.y + m * 0.12 } : undefined;
+    badge(ctx, W, H, th, s.badge, bAt);
+    brandRow(ctx, W, H, th.ink, opts.brand, opts.logo, wide ? text.x + text.w / 2 : W / 2);
+  }
+
+  // The poster itself. opts: { format, brand, logo (loaded image), art (loaded picture; see paint) }.
   function drawPoster(canvas, spec, opts = {}) {
     const s = normalize(spec);
     const th = THEMES[s.theme];
@@ -154,6 +277,7 @@ window.SocialDeskStudio = (() => {
     const pad = m * 0.09;
     const wide = W / H > 1.4;
     background(ctx, W, H, th);
+    if (opts.art && s.art !== 'none') { drawWithArt(ctx, s, th, W, H, opts, rtl); return canvas; }
     if (s.layout === 'card') {
       const cw = W - pad * 2;
       const ch = H * (wide ? 0.7 : 0.62);
@@ -196,6 +320,8 @@ window.SocialDeskStudio = (() => {
     }
     return canvas;
   }
+  // Loads the picture, then draws: use this when the picture matters (lists, downloads).
+  const paint = (canvas, spec, opts = {}) => loadArt(spec).then((art) => drawPoster(canvas, spec, { ...opts, art }));
   const toPng = (canvas) => new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('The poster could not be made.'))), 'image/png'));
 
   // ---------- short video (reel) ----------
@@ -219,6 +345,23 @@ window.SocialDeskStudio = (() => {
     ctx.direction = isRtl(`${s.headline} ${s.sub} ${s.scenes.join(' ')}`) ? 'rtl' : 'ltr';
     const m = Math.min(W, H);
     background(ctx, W, H, th, time);
+    const pic = opts.art && s.art !== 'none' ? opts.art : null;
+    let ink = th.ink;
+    // Where the words go: the whole screen, or under the picture.
+    let zone = { y: 0, h: H };
+    if (pic && s.art === 'photo') {
+      cover(ctx, pic, 0, 0, W, H, 1.02 + 0.08 * (time / total));
+      ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, 0, W, H);
+      ink = '#ffffff';
+    } else if (pic) {
+      const A = W * 0.86 * (1 + 0.03 * Math.sin(time * 0.8));
+      const ay = H * 0.11 + Math.sin(time * 1.3) * m * 0.012;
+      ctx.globalAlpha = Math.min(1, time / 0.5);
+      ctx.drawImage(pic, (W - A) / 2, ay, A, A);
+      ctx.globalAlpha = 1;
+      const top = H * 0.11 + W * 0.86 + m * 0.03;
+      zone = { y: top, h: H - top - m * 0.15 };
+    }
     // Story-style progress bars at the top.
     const gap = 10;
     const bw = (W - m * 0.1 - gap * (parts.length - 1)) / parts.length;
@@ -237,20 +380,20 @@ window.SocialDeskStudio = (() => {
     const lift = (1 - inA) * m * 0.08;
     const pad = m * 0.1;
     if (p.kind === 'end') {
-      const hd = fit(ctx, s.headline, W - pad * 2, H * 0.3, Math.round(m * 0.12), 28);
-      let y = H * 0.36 + lift;
-      y = drawLines(ctx, hd, W / 2, y, 'center', th.ink);
+      const hd = fit(ctx, s.headline, W - pad * 2, zone.h * (zone.y ? 0.45 : 0.3), Math.round(m * 0.12), 28);
+      let y = (zone.y ? zone.y + zone.h * 0.04 : H * 0.36) + lift;
+      y = drawLines(ctx, hd, W / 2, y, 'center', ink);
       if (s.badge) { ctx.globalAlpha = Math.min(1, ease((local - 0.3) / 0.5)); pill(ctx, W / 2, y + m * 0.05, s.badge, th, Math.round(m * 0.05)); y += m * 0.16; }
       if (s.cta) { ctx.globalAlpha = Math.min(1, ease((local - 0.6) / 0.5)); pill(ctx, W / 2, y + m * 0.06, s.cta, th, Math.round(m * 0.045)); }
       ctx.globalAlpha = 1;
-      brandRow(ctx, W, H, th.ink, opts.brand, opts.logo);
+      brandRow(ctx, W, H, ink, opts.brand, opts.logo);
     } else {
-      const size = p.kind === 'title' ? Math.round(m * 0.13) : Math.round(m * 0.085);
-      const b = fit(ctx, p.text, W - pad * 2, H * 0.5, size, 26, p.kind === 'title' ? 900 : 800, 1.15);
+      const size = p.kind === 'title' ? Math.round(m * 0.12) : Math.round(m * 0.08);
+      const b = fit(ctx, p.text, W - pad * 2, zone.h * (zone.y ? 0.85 : 0.5), size, 26, p.kind === 'title' ? 900 : 800, 1.15);
       const bh = b.lines.length * b.size * b.lh;
-      drawLines(ctx, b, W / 2, (H - bh) / 2 + lift, 'center', th.ink);
+      drawLines(ctx, b, W / 2, zone.y + (zone.h - bh) / 2 + lift, 'center', ink);
       ctx.globalAlpha = 1;
-      brandRow(ctx, W, H, th.ink, opts.brand, opts.logo);
+      brandRow(ctx, W, H, ink, opts.brand, opts.logo);
     }
     ctx.globalAlpha = 1;
     return time < total;
@@ -260,6 +403,7 @@ window.SocialDeskStudio = (() => {
     const vt = videoType();
     if (!vt || !canRecord()) return Promise.reject(new Error('This browser cannot make videos. Try Chrome, Edge or Safari on a computer.'));
     const plan = reelPlan(spec);
+    if (opts.art === undefined) return loadArt(spec).then((art) => recordReel(spec, { ...opts, art }));
     const canvas = document.createElement('canvas');
     canvas.width = 1080; canvas.height = 1920;
     drawReelFrame(canvas, plan, 0, opts);
@@ -299,15 +443,61 @@ window.SocialDeskStudio = (() => {
   const loadImage = (src) => new Promise((res) => { if (!src) { res(null); return; } const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
   const fileName = (s, ext) => `${(String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'social-desk')}.${ext}`;
 
-  // opts: { spec, media: {poster, video}, brand, logoSrc, editable, onChange(spec, media), save(filename, blob), caption() }
+  // A photo the person picks, made small enough to store with the post (JPEG, at most about 200 KB).
+  function shrinkPhoto(file) {
+    return new Promise((res, rej) => {
+      if (!/^image\//.test(file?.type ?? '')) { rej(new Error('Choose a photo (JPG, PNG or WebP).')); return; }
+      const r = new FileReader();
+      r.onerror = () => rej(new Error('The photo could not be read.'));
+      r.onload = () => {
+        const i = new Image();
+        i.onerror = () => rej(new Error('The photo could not be opened.'));
+        i.onload = () => {
+          for (const [side, q] of [[1080, 0.8], [1080, 0.65], [860, 0.6], [700, 0.55]]) {
+            const k = Math.min(1, side / Math.max(i.width, i.height));
+            const c = document.createElement('canvas');
+            c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
+            c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+            const url = c.toDataURL('image/jpeg', q);
+            if (safePhoto(url)) { res(url); return; }
+          }
+          rej(new Error('The photo is too large.'));
+        };
+        i.src = r.result;
+      };
+      r.readAsDataURL(file);
+    });
+  }
+  const NO_VIDEO = 'This app or browser cannot record video (the Claude phone app and some in-app browsers cannot). Open Social Desk in Chrome, Edge or Safari on a computer, or Chrome on Android, and press the video button again. The poster works everywhere.';
+
+  // opts: { spec, media: {poster, video}, brand, logoSrc, editable, onChange(spec, media), save(filename, blob), caption(),
+  //         format, drawArt(spec) → Promise<svg text> (optional: Claude draws a new picture), autoVideo (make the reel at once) }
   function panel(opts) {
     let spec = normalize(opts.spec);
     const media = { poster: !!opts.media?.poster, video: !!opts.media?.video };
     let format = opts.format && FORMATS[opts.format] ? opts.format : 'square';
     let logo = null;
+    let art = null;
     const changed = () => opts.onChange?.(spec, { ...media });
     const canvas = el('canvas', { class: 'st-canvas', role: 'img', 'aria-label': 'Poster preview' });
-    const redraw = () => { drawPoster(canvas, spec, { format, brand: opts.brand, logo }); canvas.setAttribute('aria-label', `Poster preview: ${spec.headline}${spec.sub ? `. ${spec.sub}` : ''}`); };
+    // Ready-made designs (like templates): the same post in other layouts and colours, one click to use.
+    const VARIANTS = [['bold', 'indigo'], ['card', 'sunset'], ['split', 'forest'], ['bold', 'night'], ['card', 'cream'], ['split', 'berry'], ['bold', 'ocean'], ['card', 'forest']];
+    const designs = el('div', { class: 'st-designs', role: 'group', 'aria-label': 'Ready-made designs' });
+    let designTimer = 0;
+    const drawDesigns = () => {
+      clearTimeout(designTimer);
+      designTimer = setTimeout(() => {
+        designs.replaceChildren(...VARIANTS.map(([lay, theme]) => {
+          const c = el('canvas', { 'aria-hidden': 'true' });
+          drawPoster(c, { ...spec, layout: lay, theme }, { format, brand: opts.brand, logo, art });
+          const b = el('button', { type: 'button', class: 'st-design', 'aria-label': `Design: ${LAYOUTS[lay]}, ${THEMES[theme].name} colours`, 'aria-pressed': String(spec.layout === lay && spec.theme === theme),
+            onclick: () => { spec = { ...spec, layout: lay, theme }; layout.value = lay; swatches.querySelectorAll('button').forEach((x, i) => x.setAttribute('aria-pressed', String(Object.keys(THEMES)[i] === theme))); designs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); redraw(false); changed(); } }, c);
+          return b;
+        }));
+      }, 250);
+    };
+    const redraw = (withDesigns = true) => { drawPoster(canvas, spec, { format, brand: opts.brand, logo, art }); if (withDesigns && opts.editable) drawDesigns(); canvas.setAttribute('aria-label', `Poster preview: ${spec.headline}${spec.sub ? `. ${spec.sub}` : ''}`); };
+    const artReady = () => loadArt(spec).then((i) => { art = i; redraw(); });
     loadImage(opts.logoSrc).then((i) => { logo = i; redraw(); });
     const out = el('div', { class: 'st-out', role: 'status' });
     const videoBox = el('div', { class: 'st-video' });
@@ -328,17 +518,55 @@ window.SocialDeskStudio = (() => {
       return el('div', { class: key === 'scenes' || key === 'sub' ? 'st-full' : '' }, el('label', { for: id }, label), input);
     };
     const tick = (key, label) => el('label', { class: 'st-tick' }, el('input', { type: 'checkbox', checked: media[key], onchange: (e) => { media[key] = e.target.checked; changed(); } }), label);
+
+    // The picture: built-in scenes, Claude's drawing, the person's photo, or none.
+    const gallery = el('div', { class: 'st-arts', role: 'group', 'aria-label': 'Picture on the poster' });
+    const setArt = (key) => { spec = normalize({ ...spec, art: key }); drawGallery(); artReady(); changed(); };
+    const thumbs = {};
+    const drawGallery = () => {
+      const sc = SCN();
+      const choices = [
+        ...(spec.photo ? [['photo', 'My photo', spec.photo]] : []),
+        ...(spec.svg ? [['ai', 'Claude’s drawing', svgUrl(spec.svg)]] : []),
+        ...(sc ? sc.keys.map((k) => [k, sc.labels[k], (thumbs[k] ??= svgUrl(sc.svg(k)))]) : []),
+        ['none', 'No picture', null],
+      ];
+      gallery.replaceChildren(...choices.map(([k, label, src]) => el('button', { type: 'button', class: 'st-art', title: label, 'aria-label': `Picture: ${label}`, 'aria-pressed': String(spec.art === k), onclick: () => setArt(k) },
+        src ? el('img', { src, alt: '' }) : el('span', { class: 'st-none', 'aria-hidden': 'true' }, '∅'), el('span', { class: 'st-art-l' }, label))));
+    };
+    const fileIn = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', class: 'st-file', 'aria-label': 'Choose your own photo' });
+    fileIn.addEventListener('change', async () => {
+      const f = fileIn.files?.[0];
+      fileIn.value = '';
+      if (!f) return;
+      try { spec = normalize({ ...spec, photo: await shrinkPhoto(f), art: 'photo' }); drawGallery(); artReady(); changed(); out.textContent = 'Your photo is on the poster. The words sit on a dark band so they stay readable.'; } catch (e) { out.textContent = e.message; }
+    });
+    const photoBtn = el('button', { type: 'button', onclick: () => fileIn.click() }, '📷 Use my own photo');
+    const aiBtn = opts.drawArt ? el('button', { type: 'button' }, '✨ Claude, draw a picture for this') : null;
+    aiBtn?.addEventListener('click', async () => {
+      aiBtn.disabled = true;
+      out.textContent = 'Claude is drawing a picture for this post…';
+      try {
+        const svg = safeSvg(await opts.drawArt(spec));
+        if (!svg) throw new Error('The drawing could not be used. Press the button again, or pick one of the pictures.');
+        spec = normalize({ ...spec, svg, art: 'ai' }); drawGallery(); await artReady(); changed();
+        out.textContent = 'Claude drew a new picture. Press again for another one.';
+      } catch (e) { out.textContent = e.message; } finally { aiBtn.disabled = false; }
+    });
+
     const pngBtn = el('button', { type: 'button', class: 'primary' }, 'Download poster (PNG)');
     pngBtn.addEventListener('click', async () => {
       pngBtn.disabled = true;
-      try { await opts.save(fileName(spec.headline, 'png'), await toPng(canvas)); out.textContent = 'Poster saved. Post it together with the caption.'; } catch (e) { out.textContent = e.message; } finally { pngBtn.disabled = false; }
+      try { await artReady(); await opts.save(fileName(spec.headline, 'png'), await toPng(canvas)); out.textContent = 'Poster saved. Post it together with the caption.'; } catch (e) { out.textContent = e.message; } finally { pngBtn.disabled = false; }
     });
-    const vidBtn = el('button', { type: 'button' }, '🎬 Make short video (reel)');
-    vidBtn.addEventListener('click', async () => {
+    const vidBtn = el('button', { type: 'button', class: media.video ? 'primary' : '' }, '🎬 Make short video (reel)');
+    const makeVideo = async () => {
+      if (!canRecord()) { videoBox.replaceChildren(el('p', { class: 'st-warn' }, NO_VIDEO)); return; }
       vidBtn.disabled = true;
       videoBox.replaceChildren();
       try {
-        const r = await recordReel(spec, { brand: opts.brand, logo, onProgress: (p) => { vidBtn.textContent = `Making the video… ${Math.round(p * 100)}%`; } });
+        await artReady();
+        const r = await recordReel(spec, { brand: opts.brand, logo, art, onProgress: (p) => { vidBtn.textContent = `Making the video… ${Math.round(p * 100)}%`; } });
         const url = URL.createObjectURL(r.blob);
         const v = el('video', { class: 'st-player', src: url, controls: true, playsinline: true, muted: true, 'aria-label': 'Short video preview' });
         const dl = el('button', { type: 'button', class: 'primary' }, `Download video (${r.ext.toUpperCase()}, ${Math.round(r.seconds)} s)`);
@@ -346,7 +574,8 @@ window.SocialDeskStudio = (() => {
         videoBox.replaceChildren(v, el('div', { class: 'st-row' }, dl), r.ext === 'webm' ? el('p', { class: 'hint' }, 'This browser makes WebM videos. Instagram and TikTok take them from a computer; on a phone, Chrome or Safari make MP4.') : null);
         out.textContent = '';
       } catch (e) { out.textContent = e.message; } finally { vidBtn.disabled = false; vidBtn.textContent = '🎬 Make short video (reel) again'; }
-    });
+    };
+    vidBtn.addEventListener('click', makeVideo);
     const copyBtn = opts.caption ? el('button', { type: 'button' }, 'Copy caption & hashtags') : null;
     copyBtn?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(opts.caption()); copyBtn.textContent = 'Copied'; } catch { out.textContent = 'Copy was blocked. Select the post text and copy it.'; } });
     const wrapEl = el('section', { class: 'st-panel', 'aria-label': 'Poster and short video' },
@@ -354,12 +583,16 @@ window.SocialDeskStudio = (() => {
       el('div', { class: 'st-grid' },
         el('div', { class: 'st-preview' }, canvas, el('div', { class: 'st-row' }, fmt)),
         el('div', { class: 'st-side' },
-          opts.editable ? [el('div', { class: 'st-fields' }, field('headline', 'Headline on the poster', 70), field('badge', 'Badge (e.g. 15% OFF)', 16), field('sub', 'Line under the headline', 140, true), field('cta', 'Button text (e.g. Shop now)', 28),
-            field('scenes', 'Video: one line per scene (2–5 lines)', 400, true)), el('div', { class: 'st-row' }, swatches, layout)] : null,
-          el('div', { class: 'st-row' }, pngBtn, canRecord() ? vidBtn : el('span', { class: 'hint' }, 'Videos can be made in Chrome, Edge or Safari.'), copyBtn), out, videoBox)));
+          opts.editable ? [el('h4', { class: 'st-sub' }, 'Designs — pick one'), designs, el('h4', { class: 'st-sub' }, 'Picture'), gallery, el('div', { class: 'st-row' }, photoBtn, fileIn, aiBtn),
+            el('div', { class: 'st-fields' }, field('headline', 'Headline on the poster', 70), field('badge', 'Badge (e.g. 15% OFF)', 16), field('sub', 'Line under the headline', 140, true), field('cta', 'Button text (e.g. Shop now)', 28),
+              field('scenes', 'Video: one line per scene (2–5 lines)', 400, true)), el('div', { class: 'st-row' }, swatches, layout)] : null,
+          el('div', { class: 'st-row' }, pngBtn, vidBtn, copyBtn), out, videoBox)));
+    drawGallery();
     redraw();
+    const first = artReady();
+    if (opts.autoVideo && media.video) first.then(() => makeVideo());
     return wrapEl;
   }
 
-  return { THEMES, LAYOUTS, FORMATS, wants, fromPost, normalize, drawPoster, toPng, reelPlan, recordReel, canRecord, panel };
+  return { THEMES, LAYOUTS, FORMATS, wants, fromPost, normalize, safeSvg, loadArt, drawPoster, paint, toPng, reelPlan, recordReel, canRecord, panel };
 })();
