@@ -42,3 +42,7 @@
 .st-pic label { display: grid; gap: 3px; font-size: 13px; }
 .st-pic textarea { width: 100%; box-sizing: border-box; }
 @media (max-width: 760px) { .st-pic { grid-template-columns: minmax(0, 1fr); } }
+.st-credit { margin: 0; font-size: 12px; color: #6b7280; }
+.st-credit:empty { display: none; }
+.st-q { display: grid; gap: 3px; font-size: 13px; }
+.st-q input { width: 100%; box-sizing: border-box; }

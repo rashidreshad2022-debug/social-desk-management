@@ -36,7 +36,7 @@ window.SocialDeskStudio = (() => {
 
   // A poster from the post text alone (no AI): first sentence as headline, the rest as the line under it.
   function fromPost({ text = '', hashtags = '' } = {}) {
-    const clean = String(text).replace(/#[\p{L}\p{N}_]+/gu, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+    const clean = String(text).replace(/#[\p{L}\p{N}_]+/gu, '').replace(/^[\s:：\-–—]+/, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
     const sentences = clean.split(/(?<=[.!?؟])\s+/).filter(Boolean);
     const first = sentences[0] ?? clean;
     const words = first.split(' ');
@@ -66,6 +66,8 @@ window.SocialDeskStudio = (() => {
   }
   const safePhoto = (p) => (typeof p === 'string' && p.length <= 290000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : '');
   const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  // Search words for a real photo, when Claude has not written them: from the subject of the post.
+  const QUERY = { interview: 'job interview office', team: 'business team meeting', space: 'rocket launch space', airplane: 'airplane flight sky', sale: 'shopping bags store', food: 'cafe coffee food', home: 'modern house windows', education: 'students classroom', nature: 'green nature landscape', celebration: 'celebration party', delivery: 'delivery truck parcels', tech: 'smartphone laptop app', health: 'doctor clinic patient' };
   const pickArt = (text) => { const sc = SCN(); if (!sc) return 'none'; return sc.pick(text) ?? 'team'; };
 
   // Keeps a spec (from Claude, a template or a stored record) within safe sizes and known choices.
@@ -92,6 +94,8 @@ window.SocialDeskStudio = (() => {
       ...(photo ? { photo } : {}),
       picture: clip(s.picture, 400),
       style: s.style === 'cartoon' ? 'cartoon' : 'photo',
+      query: clip(s.query, 80) || QUERY[art] || '',
+      ...(photo && s.credit && /^https:\/\/(www\.)?pexels\.com\//.test(String(s.credit.url ?? '')) ? { credit: { name: clip(s.credit.name, 80), url: String(s.credit.url).slice(0, 300) } } : {}),
     };
   }
   // The picture of a spec as an image address, or null for "no picture".
@@ -566,6 +570,12 @@ window.SocialDeskStudio = (() => {
     picIn.addEventListener('input', () => { spec = { ...spec, picture: picIn.value.slice(0, 400) }; changed(); });
     const styleSel = el('select', { 'aria-label': 'Picture style', onchange: (e) => { spec = { ...spec, style: e.target.value }; changed(); } },
       el('option', { value: 'photo', selected: spec.style === 'photo' }, 'Real-looking photo'), el('option', { value: 'cartoon', selected: spec.style === 'cartoon' }, 'Cartoon'));
+    const qIn = el('input', { maxlength: '80', 'aria-label': 'Photo search words (English)', placeholder: 'e.g. job interview office' });
+    qIn.value = spec.query;
+    qIn.addEventListener('input', () => { spec = { ...spec, query: qIn.value.slice(0, 80) }; photoAt = 0; changed(); });
+    const credit = el('p', { class: 'st-credit' });
+    const showCredit = () => { credit.replaceChildren(...(spec.art === 'photo' && spec.credit ? ['Photo: ', el('a', { href: spec.credit.url, target: '_blank', rel: 'noopener noreferrer' }, spec.credit.name), ' on Pexels'] : [])); };
+    let photoAt = -1;
     let making = null;
     const makePic = async () => {
       if (!opts.makePicture) return;
@@ -574,12 +584,13 @@ window.SocialDeskStudio = (() => {
       out.textContent = spec.style === 'cartoon' ? 'Making a cartoon picture for this post…' : 'Making a picture for this post…';
       making = (async () => {
         try {
-          const r = await opts.makePicture({ ...spec, picture: spec.picture || `${spec.headline}. ${spec.sub}`, format });
-          if (r?.kind === 'image' && r.data) { spec = normalize({ ...spec, photo: await shrinkSrc(r.data), art: 'photo', layout: 'bold' }); layout.value = 'bold'; }
+          photoAt += 1;
+          const r = await opts.makePicture({ ...spec, picture: spec.picture || `${spec.headline}. ${spec.sub}`, format, index: photoAt });
+          if (r?.kind === 'image' && r.data) { if (Number.isInteger(r.index)) photoAt = r.index; spec = normalize({ ...spec, photo: await shrinkSrc(r.data), art: 'photo', layout: 'bold', credit: r.credit ?? null }); layout.value = 'bold'; }
           else if (r?.svg && safeSvg(r.svg)) spec = normalize({ ...spec, svg: safeSvg(r.svg), art: 'ai' });
           else throw new Error('The picture could not be made. Press “New picture” to try again.');
-          await artReady(); changed();
-          out.textContent = r.note || 'The picture is ready. Press “New picture” for another one.';
+          await artReady(); showCredit(); changed();
+          out.textContent = r.note || (r.source === 'pexels' ? 'A real photo that matches the post is on the poster. Press “New picture” for the next one.' : 'The picture is ready. Press “New picture” for another one.');
         } catch (e) { out.textContent = e.message; } finally { making = null; if (newBtn) newBtn.disabled = false; }
       })();
       return making;
@@ -590,14 +601,14 @@ window.SocialDeskStudio = (() => {
       const f = fileIn.files?.[0];
       fileIn.value = '';
       if (!f) return;
-      try { spec = normalize({ ...spec, photo: await shrinkPhoto(f), art: 'photo' }); artReady(); changed(); out.textContent = 'Your photo is on the poster. The words sit on a dark band so they stay readable.'; } catch (e) { out.textContent = e.message; }
+      try { spec = normalize({ ...spec, photo: await shrinkPhoto(f), art: 'photo', credit: null }); artReady(); showCredit(); changed(); out.textContent = 'Your photo is on the poster. The words sit on a dark band so they stay readable.'; } catch (e) { out.textContent = e.message; }
     });
     const photoBtn = el('button', { type: 'button', onclick: () => fileIn.click() }, '📷 Use my own photo');
     const noneBtn = el('button', { type: 'button' }, spec.art === 'none' ? 'Show the picture' : 'No picture');
     noneBtn.addEventListener('click', () => {
       spec = normalize({ ...spec, art: spec.art === 'none' ? (spec.photo ? 'photo' : spec.svg ? 'ai' : '') : 'none' });
       noneBtn.textContent = spec.art === 'none' ? 'Show the picture' : 'No picture';
-      artReady(); changed();
+      artReady(); showCredit(); changed();
     });
 
     const pngBtn = el('button', { type: 'button', class: 'primary' }, 'Download poster (PNG)');
@@ -627,14 +638,15 @@ window.SocialDeskStudio = (() => {
     const wrapEl = el('section', { class: 'st-panel', 'aria-label': 'Poster and short video' },
       el('div', { class: 'st-head' }, el('h3', {}, '🎨 Poster & short video'), opts.editable ? el('div', { class: 'st-row' }, tick('poster', 'Poster'), tick('video', 'Short video (reel)')) : null),
       el('div', { class: 'st-grid' },
-        el('div', { class: 'st-preview' }, canvas, el('div', { class: 'st-row' }, fmt)),
+        el('div', { class: 'st-preview' }, canvas, credit, el('div', { class: 'st-row' }, fmt)),
         el('div', { class: 'st-side' },
           opts.editable ? [el('h4', { class: 'st-sub' }, 'Designs — pick one'), designs, el('h4', { class: 'st-sub' }, 'Picture'),
-            el('div', { class: 'st-pic' }, el('label', {}, 'What the picture shows', picIn), styleSel), el('div', { class: 'st-row' }, newBtn, photoBtn, fileIn, noneBtn),
+            el('div', { class: 'st-pic' }, el('label', {}, 'What the picture shows', picIn), styleSel), el('label', { class: 'st-q' }, 'Photo search words (English)', qIn), el('div', { class: 'st-row' }, newBtn, photoBtn, fileIn, noneBtn),
             el('div', { class: 'st-fields' }, field('headline', 'Headline on the poster', 70), field('badge', 'Badge (e.g. 15% OFF)', 16), field('sub', 'Line under the headline', 140, true), field('cta', 'Button text (e.g. Shop now)', 28),
               field('scenes', 'Video: one line per scene (2–5 lines)', 400, true)), el('div', { class: 'st-row' }, swatches, layout)] : null,
           el('div', { class: 'st-row' }, pngBtn, vidBtn, copyBtn), out, videoBox)));
     redraw();
+    showCredit();
     const auto = opts.editable && opts.makePicture && !spec.svg && !spec.photo && spec.art !== 'none';
     const first = auto ? artReady().then(() => makePic()) : artReady();
     if (opts.autoVideo && media.video) first.then(() => makeVideo());
