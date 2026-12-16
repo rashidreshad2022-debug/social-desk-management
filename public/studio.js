@@ -656,5 +656,5 @@ window.SocialDeskStudio = (() => {
     return wrapEl;
   }
 
-  return { THEMES, LAYOUTS, FORMATS, wants, pictureStyle, fromPost, normalize, safeSvg, loadArt, drawPoster, paint, toPng, reelPlan, recordReel, canRecord, panel };
+  return { THEMES, LAYOUTS, FORMATS, wants, pictureStyle, shrinkPhoto, fromPost, normalize, safeSvg, loadArt, drawPoster, paint, toPng, reelPlan, recordReel, canRecord, panel };
 })();
