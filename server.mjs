@@ -7,6 +7,7 @@ import * as billing from './lib/billing.mjs';
 import { computeTotals } from './lib/money.mjs';
 import { gmailConfig } from './lib/gmail.mjs';
 import { aiConfig } from './lib/ai.mjs';
+import { imageConfig } from './lib/images.mjs';
 import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
@@ -51,7 +52,7 @@ async function body(req, limit) {
 export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL, env: envIn = process.env } = {}) {
   const db = openDb(dbFile);
   // Mailbox tokens are encrypted with SD_SECRET_KEY; Gmail and Claude are only used when their keys are set.
-  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn) };
+  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn) };
   const baseOf = (req) => (baseUrl ?? `http://${req.headers.host}`).replace(/\/$/, '');
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -97,7 +98,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : 300_000);
+    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {

@@ -1071,7 +1071,7 @@
       if (!st.spec) st.spec = ST.fromPost({ text: text.value, hashtags: tags.value });
       studioBox.replaceChildren(ST.panel({ spec: st.spec, media: st.media, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
         onChange: (sp, md) => { st.spec = sp; st.media = md; st.touched = true; }, save: saveFile, caption: () => caption({ text: text.value, hashtags: tags.value }), autoVideo,
-        drawArt: data.ai_ready ? (sp) => api(`${base}/art`, { method: 'POST', body: { about: `${sp.headline}. ${sp.sub}\n${text.value}` } }).then((r) => r.svg) : null }));
+        makePicture: data.ai_ready || data.image_ready ? (sp) => api(`${base}/picture`, { method: 'POST', body: { picture: sp.picture, style: sp.style } }) : null }));
     };
     text.addEventListener('change', () => { if (!st.touched && !p?.design?.headline) { st.spec = null; drawStudio(); } });
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
@@ -1082,10 +1082,10 @@
         const d = await api(`${base}/draft`, { method: 'POST', body: { brief: brief.value, channels: Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n) } });
         text.value = d.text; tags.value = d.hashtags; recount();
         st.media = { poster: d.media.poster || st.media.poster, video: d.media.video || st.media.video };
-        st.spec = d.design?.headline ? d.design : null; st.touched = false;
+        st.spec = d.design?.headline ? d.design : ST ? { ...ST.fromPost({ text: d.text, hashtags: d.hashtags }), style: d.style ?? 'photo' } : null; st.touched = false;
         drawStudio(st.media.video);
         const what = [st.media.poster ? 'a poster' : '', st.media.video ? 'a short video' : ''].filter(Boolean).join(' and ');
-        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. Pick a design and a picture below, or use your own photo. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
+        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. ${data.ai_ready || data.image_ready ? 'A picture that matches the post is being made below; pick a design, or use your own photo.' : 'Pick a design below, or use your own photo.'} ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
       } catch (e) { bout.replaceChildren(notice('error', e.message)); }
     }));
     const out = h('div');

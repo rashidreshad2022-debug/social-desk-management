@@ -38,3 +38,7 @@
 .st-design[aria-pressed="true"] { border-color: var(--focus, #2563eb); box-shadow: 0 0 0 2px var(--focus, #2563eb); }
 .st-art, .st-design { height: auto; min-height: 0; white-space: normal; font-weight: 500; }
 .st-art { font-size: 11px; padding: 4px 2px; overflow: visible; }
+.st-pic { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.st-pic label { display: grid; gap: 3px; font-size: 13px; }
+.st-pic textarea { width: 100%; box-sizing: border-box; }
+@media (max-width: 760px) { .st-pic { grid-template-columns: minmax(0, 1fr); } }
