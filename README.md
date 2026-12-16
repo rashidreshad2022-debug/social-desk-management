@@ -7,7 +7,9 @@ Standalone, customer-owned edition of Social Desk, built and maintained with Cla
 A customer-owned web workspace. Each customer opens a one-time activation link, creates their own account and company, and works in the browser on desktop or phone. They never use the seller's ChatGPT, Gmail, Buffer or GitHub.
 
 **Working now:** login, multiple companies, roles and invitations, and **Quotes & Invoices** (Chat + Dashboard, PDF with logo).
-**Planned:** Team Work Center and Website (Phase 2); Email Desk, Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
+**Also working now:** **Email Desk** (Gmail; see below); a Home page with weekly / monthly / yearly reports (2016 to the current year, new years appear automatically), the 7 tools, and Settings & connections.
+
+**Planned:** Team Work Center and Website (Phase 2); Posts & Scheduling, Marketplace and Video (Phase 3). These are shown in the menu as *Planned*. They are not mock features.
 
 ## Requirements
 
@@ -39,6 +41,19 @@ Open the printed link and choose a password. Then:
 | `SD_SECURE_COOKIES` | Set `1` behind HTTPS | off |
 | `SD_PYTHON` | Python executable | `python3` |
 | `SD_BILLING_DIR` | Path to `billing.py` | repository path |
+| `SD_SECRET_KEY` | 24+ random characters; encrypts mailbox tokens (AES-256-GCM). Needed for Email Desk. Keep it stable: changing it means reconnecting mailboxes | none |
+| `SD_GOOGLE_CLIENT_ID`, `SD_GOOGLE_CLIENT_SECRET` | Google Cloud OAuth client (type *Web application*) with the Gmail API enabled | none: Email Desk says Gmail is not set up |
+| `ANTHROPIC_API_KEY` | Optional. Claude writes reply drafts and "Write with AI" emails. Without it, editable templates are used | off |
+| `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |
+
+## Email Desk
+
+- **Connect:** an owner or admin opens *Connections* and connects as many Gmail mailboxes as they want (Personal, Office 1, Office 2…). Each shows separately in Email Desk.
+- **Google setup (server owner, once):** in Google Cloud create an OAuth client (*Web application*), enable the Gmail API, add the redirect URI `<SD_BASE_URL>/oauth/google/callback`, and the scope `gmail.modify`. Until Google verifies the app, add each customer's address as a test user.
+- **Daily sorting:** after 7:00 in the company time zone (and with *Sort inbox now*), new inbox mail is put into *Very urgent*, *Less urgent* and *Info & marketing*. Urgent and less-urgent mail gets a reply draft; info mail gets a short summary. Sorting rules are local and explainable.
+- **Smart Finder:** type or say (browser speech recognition, English or Dari) a name, period or words; it becomes a Gmail search, and each result opens the email in Gmail.
+- **Approval:** nothing is sent automatically. An owner, admin or manager presses *Send* and confirms; staff can prepare replies and save them to Gmail drafts. Every send is in the activity log.
+- **Privacy:** tokens are encrypted at rest; disconnecting revokes Google access and deletes the sorted list. With `ANTHROPIC_API_KEY` set, the text of emails being drafted is sent to Anthropic.
 
 ## Selling to a customer (seller steps)
 
