@@ -799,6 +799,8 @@
   function composer(company, st, mailbox, close) {
     const base = `/api/companies/${company.id}/email`;
     const instr = h('textarea', { placeholder: 'e.g. Email sara at example dot com: thank her for the meeting and ask for the signed contract by Friday', 'aria-label': 'What should the email say?' });
+    const fromHint = h('p', { class: 'hint' });
+    const toPick = h('div', { class: 'row' });
     const from = h('select', { 'aria-label': 'Send from' }, st.mailboxes.filter((m) => m.status === 'connected').map((m) => h('option', { value: m.id, selected: m.id === mailbox }, `${m.label} · ${m.address}`)));
     const to = h('input', { 'aria-label': 'To', placeholder: 'name@example.com' });
     const toHint = h('div', { class: 'hint' });
@@ -807,13 +809,17 @@
     const src = h('span', { class: 'chip' });
     const out = h('div');
     const editor = h('div', { class: 'reply', hidden: true }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, 'Draft'), src),
-      h('label', {}, 'From'), from, h('label', {}, 'To'), to, toHint, h('label', {}, 'Subject'), subj, h('label', {}, 'Message (edit freely)'), bodyEl);
+      h('label', {}, 'From'), from, fromHint, h('label', {}, 'To'), to, toPick, toHint, h('label', {}, 'Subject'), subj, h('label', {}, 'Message (edit freely)'), bodyEl);
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
     draftBtn.addEventListener('click', busy(draftBtn, async () => {
       try {
         const d = await api(`${base}/compose`, { method: 'POST', body: { instruction: instr.value } });
-        if (d.to && !to.value) to.value = d.to;
-        toHint.textContent = to.value ? (d.to ? 'Filled in from what you said or typed. Check it before sending.' : '') : 'Add the address, or say it, e.g. “sara at example dot com”.';
+        if (d.to) to.value = d.to;
+        if (d.from_mailbox_id && [...from.options].some((o) => o.value === d.from_mailbox_id)) from.value = d.from_mailbox_id;
+        fromHint.textContent = d.from_mailbox_id ? 'Chosen from what you said.' : '';
+        toPick.replaceChildren(...(!d.to && d.to_matches?.length ? d.to_matches.map((m) => h('button', { class: 'small', onclick: () => { to.value = m.address; toPick.replaceChildren(); toHint.textContent = 'Check it before sending.'; } }, `${m.name} <${m.address}>`)) : []));
+        toHint.textContent = to.value ? (d.to_name ? `Found “${d.to_name}” in your past emails. Check it before sending.` : d.to ? 'Filled in from what you said or typed. Check it before sending.' : '')
+          : d.to_matches?.length ? `Several addresses for “${d.to_name}”: choose one.` : d.to_name ? `No address found for “${d.to_name}”: type it, or say it like “sara at example dot com”.` : 'Add the address, or say it, e.g. “sara at example dot com”.';
         subj.value = d.subject; bodyEl.value = d.body; src.textContent = SRC[d.source];
         editor.hidden = false; actions.hidden = false;
       } catch (e) { out.replaceChildren(notice('error', e.message)); }
@@ -829,7 +835,7 @@
     }));
     const actions = h('div', { class: 'row', hidden: true }, canWriteRole(company) && from.options.length ? send : null, from.options.length ? gdraft : h('span', { class: 'hint' }, 'Connect a mailbox to send or save this.'));
     return h('section', { class: 'card compose' }, h('div', { class: 'row' }, h('h2', { class: 'spacer tight' }, 'Write with AI'), h('button', { class: 'small', onclick: close }, 'Clear')),
-      h('p', { class: 'hint' }, 'Say or type who it is for and what it is about. Social Desk writes the subject and message and fills in the address; you check, edit and press Send, and it goes from your Gmail.'),
+      h('p', { class: 'hint' }, 'Say or type who it is for, which of your mailboxes to send from, and what it is about, e.g. “Email Sara from my office email about Monday”. Social Desk fills in From, To, subject and message; you check, edit and press Send.'),
       h('div', { class: 'finder' }, instr, micButton(instr), draftBtn), editor, out, actions);
   }
 
