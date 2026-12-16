@@ -58,6 +58,8 @@ Open the printed link and choose a password. Then:
 - **Google setup (server owner, once):** in Google Cloud create an OAuth client (*Web application*), enable the Gmail API, add the redirect URI `<SD_BASE_URL>/oauth/google/callback`, and the scope `gmail.modify`. Until Google verifies the app, add each customer's address as a test user.
 - **Daily sorting:** after 7:00 in the company time zone (and with *Sort inbox now*), new inbox mail is put into *Very urgent*, *Less urgent* and *Info & marketing*. Urgent and less-urgent mail gets a reply draft; info mail gets a short summary. Sorting rules are local and explainable.
 - **Smart Finder:** type or say (browser speech recognition, English or Dari) a name, period or words; it becomes a Gmail search, and each result opens the email in Gmail.
+- **Delete from the Finder:** start with "delete" (or Dari حذف / پاک), e.g. "delete all emails from Design Tool". Matching emails are listed with tick boxes; after *Delete* and a confirmation they move to Gmail Trash, where Gmail keeps them for 30 days. Owners, admins and managers only; each delete is in the activity log.
+- **Write with AI:** say or type who and what, e.g. "email sara at example dot com, thank her and ask for the contract by Friday". The spoken address becomes sara@example.com; Social Desk never invents an address.
 - **Approval:** nothing is sent automatically. An owner, admin or manager presses *Send* and confirms; staff can prepare replies and save them to Gmail drafts. Every send is in the activity log.
 - **Privacy:** tokens are encrypted at rest; disconnecting revokes Google access and deletes the sorted list. With `ANTHROPIC_API_KEY` set, the text of emails being drafted is sent to Anthropic.
 

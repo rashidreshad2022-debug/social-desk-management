@@ -12,7 +12,7 @@ import { buckets } from '../lib/overview.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-email-'));
 let server, base, fake, fakeBase;
-const seen = { queries: [], sent: [], drafts: [], ai: [], revoked: 0 };
+const seen = { queries: [], sent: [], drafts: [], ai: [], revoked: 0, trashed: [] };
 
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64url');
 const now = Date.now();
@@ -52,11 +52,13 @@ function startFake() {
     if (p === '/messages' && req.method === 'GET') {
       const q = url.searchParams.get('q');
       seen.queries.push(q);
-      return json(200, { messages: (q.startsWith('in:inbox') ? ['m1', 'm2', 'm3'] : ['m1']).map((id) => ({ id })) });
+      return json(200, { messages: (q.startsWith('in:inbox') ? ['m1', 'm2', 'm3'] : q.includes('designtool') ? ['m3'] : ['m1']).map((id) => ({ id })) });
     }
     if (p === '/messages/send' && req.method === 'POST') { seen.sent.push(JSON.parse(raw)); return json(200, { id: 'sent-1' }); }
     const m = p.match(/^\/messages\/(\w+)$/);
     if (m && MESSAGES[m[1]]) return json(200, MESSAGES[m[1]]);
+    const tr = p.match(/^\/messages\/(\w+)\/trash$/);
+    if (tr && req.method === 'POST') { seen.trashed.push(tr[1]); return json(200, { id: tr[1], labelIds: ['TRASH'] }); }
     if (p === '/drafts') { seen.drafts.push(JSON.parse(raw)); return json(200, { id: 'd-1' }); }
     return json(404, {});
   });
@@ -242,6 +244,39 @@ test('home overview counts real work by week, month, year and all years', async 
   assert.equal(buckets('week', 2026, '2026-12-16').at(-1).from, '2026-12-14'); // weeks start on Monday
   assert.equal(buckets('all', 2026, '2029-01-01').at(-1).label, '2029'); // new years appear on their own
   assert.equal((await bob.req('GET', `/api/companies/${coB}/overview?period=week`)).data.totals.emails_sent, 0);
+});
+
+test('“delete all emails from …” lists them first and deletes only after confirmation', async () => {
+  const f = await alice.req('POST', `/api/companies/${coA}/email/find`, { text: 'delete all emails from marketing at designtool dot example' });
+  assert.equal(f.status, 200, JSON.stringify(f.data));
+  assert.equal(f.data.intent, 'delete');
+  assert.equal(f.data.can_delete, true);
+  assert.match(seen.queries.at(-1), /^from:\(marketing@designtool\.example\)$/);
+  assert.equal(f.data.results.length, 1);
+  assert.equal(seen.trashed.length, 0); // finding never deletes
+  const pick = f.data.results.map((m) => ({ id: m.id, mailbox_id: m.mailbox_id }));
+  // Staff and other companies cannot delete; bad input is refused.
+  assert.equal((await sam.req('POST', `/api/companies/${coA}/email/trash`, { messages: pick })).status, 403);
+  assert.equal((await bob.req('POST', `/api/companies/${coB}/email/trash`, { messages: pick })).status, 404);
+  assert.equal((await alice.req('POST', `/api/companies/${coA}/email/trash`, { messages: [] })).status, 400);
+  assert.equal((await alice.req('POST', `/api/companies/${coA}/email/trash`, { messages: [{ id: '../x', mailbox_id: pick[0].mailbox_id }] })).status, 400);
+  assert.equal(seen.trashed.length, 0);
+  const d = await alice.req('POST', `/api/companies/${coA}/email/trash`, { messages: pick });
+  assert.deepEqual(d.data, { deleted: 1, problems: [] });
+  assert.deepEqual(seen.trashed, ['m3']);
+  // The sorted copy disappears from Info & marketing too.
+  assert.equal((await alice.req('GET', `/api/companies/${coA}/email/items?category=info`)).data.length, 0);
+  assert.ok(server.db.prepare("SELECT 1 FROM audit_events WHERE action = 'email.trash'").get());
+  // Dari works the same way.
+  assert.equal((await alice.req('POST', `/api/companies/${coA}/email/find`, { text: 'ایمیل‌های designtool را حذف کن' })).data.intent, 'delete');
+});
+
+test('Write with AI takes the address from spoken words and never invents one', async () => {
+  const r = await alice.req('POST', `/api/companies/${coA}/email/compose`, { instruction: 'email sara at client dot example and thank her for signing' });
+  assert.equal(r.data.to, 'sara@client.example');
+  assert.match(seen.ai.at(-1).body.messages[0].content, /sara@client\.example/);
+  const none = await alice.req('POST', `/api/companies/${coA}/email/compose`, { instruction: 'thank Sara for signing' });
+  assert.equal(none.data.to, '');
 });
 
 test('disconnecting revokes access and forgets the sorted list', async () => {
