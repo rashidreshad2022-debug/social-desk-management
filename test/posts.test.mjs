@@ -67,7 +67,7 @@ test('Posts & Scheduling: draft with poster and reel, review, approve the exact 
   const r = await alice.req('POST', `/api/companies/${coA}/posts`, { text: d.text, hashtags: d.hashtags, channels: ['Instagram', 'TikTok'], planned_at: '2026-12-20T10:00', tz: 'America/Toronto', media: d.media, design });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const p = r.data;
-  assert.deepEqual(p.design, design);
+  assert.deepEqual(p.design, { ...design, style: 'photo' });
   assert.equal(p.status, 'draft');
   // Recording as posted needs the approved version; approval needs review first.
   assert.equal((await alice.req('POST', `/api/companies/${coA}/posts/${p.id}/status`, { action: 'done' })).status, 409);
@@ -115,9 +115,11 @@ test('poster pictures: built-in scenes, safe drawings and small photos are kept;
   const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
   assert.equal(normalizeDesign({ ...base, art: 'photo', photo }).photo, photo);
   assert.equal(normalizeDesign({ ...base, art: 'photo', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }).art, undefined);
-  // Without Claude switched on, drawing a picture says so instead of failing silently.
-  const r = await alice.req('POST', `/api/companies/${coA}/posts/art`, { about: 'an employer interviewing a candidate' });
+  // Without a picture AI or Claude switched on, making a picture says so instead of failing silently.
+  const r = await alice.req('POST', `/api/companies/${coA}/posts/picture`, { picture: 'an employer interviewing a candidate', style: 'photo' });
   assert.equal(r.status, 409);
+  assert.equal((await sara.req('POST', `/api/companies/${coA}/posts/picture`, { picture: 'x' })).status, 403);
+  assert.equal(normalizeDesign({ ...base, picture: 'a pilot in a cockpit', style: 'cartoon' }).style, 'cartoon');
   const saved = await alice.req('POST', `/api/companies/${coA}/posts`, { text: 'We are hiring', hashtags: '', channels: ['Instagram'], tz: 'America/Toronto', media: { poster: true, video: false }, design: { ...base, art: 'photo', photo } });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   assert.equal(saved.data.design.photo, photo);
