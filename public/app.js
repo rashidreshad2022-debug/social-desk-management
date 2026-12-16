@@ -635,18 +635,26 @@
     const counts = mbObj ? mbObj.counts : st.counts;
     const out = h('div');
 
-    add(main, h('div', { class: 'row' }, h('div', {}, h('h1', {}, 'Email Desk'), h('p', { class: 'sub-title' }, 'Find any email, sort the inbox every day, and answer with drafts you approve. Nothing is sent until you press Send.'))));
+    const jump = (id) => { const el = document.getElementById(id); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('input, textarea')?.focus({ preventScroll: true }); };
+    add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Email Desk'), h('p', { class: 'sub-title' }, 'Find any email, sort the inbox every day, and answer with drafts you approve. Nothing is sent until you press Send.')),
+      h('button', { class: 'primary big', onclick: () => jump('ed-compose') }, '+ Write email')));
     if (r.query.get('notice')) add(main, notice('info', r.query.get('notice')));
     if (!st.gmail_ready) add(main, notice('warn', 'Gmail is not set up on this server yet. The server owner adds the Google sign-in keys and SD_SECRET_KEY (see README); then mailboxes can be connected.'));
     if (!st.ai_ready) add(main, h('p', { class: 'hint' }, 'Claude AI is not switched on for this server, so drafts use simple templates you edit. With an Anthropic API key, drafts are written by Claude.'));
 
     // Mailbox list
-    const side = h('aside', { class: 'mailboxes card' }, h('div', { class: 'hint up' }, 'Mailboxes'),
-      h('a', { href: link('all', cat), 'aria-current': mailbox === 'all' ? 'page' : null }, h('span', {}, 'All mailboxes'), h('span', { class: 'count' }, st.counts.urgent || '')),
-      st.mailboxes.map((m) => h('a', { href: link(m.id, cat), 'aria-current': mailbox === m.id ? 'page' : null },
-        h('span', {}, h('strong', {}, m.label), h('br'), h('span', { class: 'hint' }, m.address), m.status !== 'connected' ? h('span', { class: 'badge overdue' }, 'Reconnect') : null),
-        h('span', { class: 'count' }, m.counts.urgent || ''))),
-      isAdminRole(company) ? h('a', { class: 'add', href: `#/c/${company.id}/connections` }, '+ Connect a mailbox') : null);
+    const total = (c) => c.urgent + c.later + c.info;
+    const mbLink = (id, label, sub, n, av, warn) => h('a', { href: link(id, cat), 'aria-current': mailbox === id ? 'page' : null },
+      h('span', { class: 'mb-av', 'aria-hidden': 'true' }, av), h('span', { class: 'mb-t' }, h('strong', {}, label), h('span', { class: 'hint' }, sub), warn ? h('span', { class: 'badge overdue' }, 'Reconnect') : null),
+      h('span', { class: 'count' }, n || ''));
+    const side = h('aside', { class: 'ed-side' },
+      h('nav', { class: 'mailboxes card', 'aria-label': 'Mailboxes' }, h('div', { class: 'hint up' }, 'Mailboxes'),
+        mbLink('all', 'All mailboxes', `${st.mailboxes.length} connected`, total(st.counts), '∗'),
+        st.mailboxes.map((m) => mbLink(m.id, m.label, m.address, total(m.counts), initials(m.label), m.status !== 'connected')),
+        isAdminRole(company) ? h('a', { class: 'add', href: `#/c/${company.id}/connections` }, '+ Connect a mailbox') : null,
+        h('p', { class: 'hint side-note' }, 'You choose which mailboxes Social Desk reads: 1, 2 or 10.')),
+      h('nav', { class: 'card ed-menu', 'aria-label': 'Email Desk sections' },
+        [['ed-finder', 'Smart Finder'], ['ed-inbox', 'Today’s inbox'], ['ed-compose', 'Write with AI']].map(([id, l]) => h('button', { onclick: () => jump(id) }, l))));
 
     // Smart Finder
     const q = h('input', { type: 'search', placeholder: 'e.g. invoice from Atlas Travel in March · delete newsletters from last month', 'aria-label': 'What are you looking for?' });
@@ -692,13 +700,14 @@
     });
     find.addEventListener('click', doFind);
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter') doFind(e); });
-    const finder = h('section', { class: 'card' }, h('h2', {}, 'Smart Finder'), h('p', { class: 'hint' }, 'Type or say what you remember: a name or email address, a date or period, a subject or words from the email. To clean up, start with “delete”, e.g. “delete all emails from Design Tool”.'),
+    const finder = h('section', { class: 'card', id: 'ed-finder' }, h('h2', { class: 'tight' }, 'Smart Finder'), h('p', { class: 'hint' }, 'Type or say what you remember: a name or email address, a date or period, a subject or words from the email. To clean up, start with “delete”, e.g. “delete all emails from Design Tool”.'),
       h('div', { class: 'finder' }, q, micButton(q, () => doFind()), find), results);
 
     // Write with AI
-    const composeBox = h('div');
-    const writeBtn = h('button', { onclick: () => { composeBox.replaceChildren(composer(company, st, mailbox, () => composeBox.replaceChildren())); } }, '✍️ Write with AI');
-    const syncBtn = h('button', {}, 'Sort inbox now');
+    const composeBox = h('div', { id: 'ed-compose' });
+    const freshComposer = () => composeBox.replaceChildren(composer(company, st, mailbox, freshComposer));
+    freshComposer();
+    const syncBtn = h('button', { class: 'small' }, '↻ Sort inbox now');
     syncBtn.addEventListener('click', busy(syncBtn, async () => {
       try {
         const x = await api(`${base}/sync`, { method: 'POST', body: { mailbox_id: mailbox } });
@@ -709,21 +718,29 @@
     }));
 
     // Categories, list and detail
-    const CAT_HINT = { urgent: 'Answer today · replies ready', later: 'Answer this week · replies ready', info: 'Marketing & subscriptions · just to know' };
-    const tabs = h('div', { class: 'cats', role: 'tablist' }, CATS.map(([k, l]) => h('a', { role: 'tab', class: `cat c-${k}`, href: link(mailbox, k), 'aria-selected': String(k === cat) }, h('span', {}, l, h('small', {}, CAT_HINT[k])), h('b', {}, counts[k]))));
+    const CAT_HINT = { urgent: 'reply today', later: 'reply this week', info: 'just to know' };
+    const tabs = h('div', { class: 'cats', role: 'tablist', 'aria-label': 'Email categories' }, CATS.map(([k, l]) => h('a', { role: 'tab', class: `cat c-${k}`, href: link(mailbox, k), 'aria-selected': String(k === cat) },
+      h('span', { class: 'cat-l' }, h('i', { class: 'cdot', 'aria-hidden': 'true' }), l), h('small', {}, `${counts[k]} email${counts[k] === 1 ? '' : 's'} · ${CAT_HINT[k]}`))));
     const items = st.mailboxes.length ? await api(`${base}/items?mailbox=${mailbox}&category=${cat}`) : [];
+    const AV = ['#0f766e', '#7c3aed', '#db2777', '#ea580c', '#2563eb', '#ca8a04'];
+    const avatar = (name) => { const el = h('span', { class: 'av', 'aria-hidden': 'true' }, initials(name)); el.style.background = AV[[...name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AV.length]; return el; };
     const list = h('ul', { class: 'mail-list' }, items.map((it) => h('li', { 'aria-current': it.id === itemId ? 'true' : null },
-      h('a', { href: link(mailbox, cat, it.id) }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, it.from_name || it.from_addr), h('span', { class: 'hint' }, when(it.received_at))),
-        h('div', {}, it.subject || '(no subject)'), h('div', { class: 'hint' }, it.summary), mailbox === 'all' ? h('span', { class: 'chip' }, it.mailbox) : null,
-        cat !== 'info' && it.draft_source ? h('span', { class: 'chip ok' }, 'Reply draft ready') : h('span', { class: 'chip' }, it.kind)))));
+      h('a', { href: link(mailbox, cat, it.id) }, avatar(it.from_name || it.from_addr),
+        h('span', { class: 'ml' }, h('span', { class: 'row' }, h('strong', { class: 'spacer' }, it.from_name || it.from_addr), h('span', { class: 'hint' }, when(it.received_at))),
+          h('span', { class: 'ms' }, it.subject || '(no subject)'), h('span', { class: 'hint ml-sum' }, it.summary),
+          h('span', { class: 'row tm' }, mailbox === 'all' ? h('span', { class: 'chip' }, it.mailbox) : null,
+            cat !== 'info' && it.draft_source ? h('span', { class: 'chip ok' }, 'Reply ready') : h('span', { class: 'chip' }, it.kind)))))));
     const detail = h('div', { class: 'detail' });
     const selected = items.find((it) => it.id === itemId);
     if (selected) detail.append(emailDetail(company, selected, () => { location.hash = link(mailbox, cat); }));
     else detail.append(h('div', { class: 'empty' }, items.length ? 'Choose an email to see it and its prepared reply.' : !st.mailboxes.length ? 'Connect a mailbox to start.' : 'Nothing here right now. Press “Sort inbox now” to check for new email.'));
 
-    add(main, h('div', { class: 'email-grid' }, side, h('div', {},
-      h('div', { class: 'row' }, writeBtn, h('div', { class: 'spacer' }), st.mailboxes.length ? syncBtn : null), out, composeBox, finder,
-      h('section', { class: 'card' }, tabs, h('div', { class: `split${selected ? ' has-detail' : ''}` }, items.length ? list : null, detail)))));
+    const boxName = mbObj ? mbObj.label : 'All mailboxes';
+    add(main, h('div', { class: 'email-grid' }, side, h('div', { class: 'ed-main' }, out, finder,
+      h('section', { class: 'card', id: 'ed-inbox' },
+        h('div', { class: 'row inbox-head' }, h('h2', { class: 'tight spacer' }, `Today’s inbox · ${boxName}`), h('span', { class: 'hint' }, 'Sorted automatically every morning · replies drafted for you'), st.mailboxes.length ? syncBtn : null),
+        tabs, h('div', { class: `split${selected ? ' has-detail' : ''}` }, items.length ? list : null, detail)),
+      composeBox)));
   }
 
   function sendDialog(title, facts, okLabel, fn) {
@@ -749,7 +766,7 @@
       h('div', { class: 'row' }, h('span', { class: 'chip' }, it.kind), h('a', { href: it.open_url, target: '_blank', rel: 'noopener' }, 'Open in Gmail ↗')));
     const done = h('button', {}, it.category === 'info' ? 'Mark as read here' : 'Done, no reply needed');
     done.addEventListener('click', busy(done, async () => { await api(`${base}/items/${it.id}/done`, { method: 'POST', body: {} }); back(); }));
-    if (it.category === 'info') return h('div', {}, headBox, h('div', { class: 'summary-box' }, h('strong', {}, 'What this is'), h('p', {}, it.summary)), original, canDraft ? h('div', { class: 'row' }, done) : null);
+    if (it.category === 'info') return h('div', {}, headBox, h('div', { class: 'summary-box' }, h('strong', {}, 'Short summary'), h('p', {}, it.summary)), original, canDraft ? h('div', { class: 'row' }, done) : null);
 
     const to = h('input', { value: it.from_addr, 'aria-label': 'To' });
     const subj = h('input', { value: it.draft_subject ?? `Re: ${it.subject}`, 'aria-label': 'Subject' });
@@ -759,23 +776,23 @@
     save.addEventListener('click', busy(save, async () => {
       try { await api(`${base}/items/${it.id}`, { method: 'PUT', body: { draft_subject: subj.value, draft_body: bodyEl.value } }); src.textContent = SRC.edited; out.replaceChildren(notice('ok', 'Saved.')); } catch (e) { out.replaceChildren(notice('error', e.message)); }
     }));
-    const redo = h('button', {}, 'New draft');
+    const redo = h('button', {}, 'Rewrite');
     redo.addEventListener('click', busy(redo, async () => {
       try { const d = await api(`${base}/items/${it.id}/redraft`, { method: 'POST', body: {} }); subj.value = d.draft_subject; bodyEl.value = d.draft_body; src.textContent = SRC[d.draft_source]; } catch (e) { out.replaceChildren(notice('error', e.message)); }
     }));
     const payload = () => ({ mailbox_id: it.mailbox_id, item_id: it.id, to: to.value, subject: subj.value, body: bodyEl.value });
     const gdraft = h('button', {}, 'Save to Gmail drafts');
     gdraft.addEventListener('click', busy(gdraft, async () => { try { await api(`${base}/save-draft`, { method: 'POST', body: payload() }); out.replaceChildren(notice('ok', 'Saved in your Gmail drafts. Nothing was sent.')); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
-    const send = h('button', { class: 'primary' }, 'Send…');
+    const send = h('button', { class: 'primary' }, 'Send');
     send.addEventListener('click', () => sendDialog('Send this reply?', [['From', it.mailbox_address], ['To', to.value], ['Subject', subj.value]], 'Send now', async () => {
       await api(`${base}/send`, { method: 'POST', body: payload() });
       back();
       setTimeout(() => document.getElementById('main')?.prepend(notice('ok', `Reply sent to ${to.value}.`)), 60);
     }));
     return h('div', {}, headBox, original,
-      h('div', { class: 'reply' }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, 'Your reply'), src),
+      h('div', { class: 'reply' }, h('div', { class: 'row' }, h('strong', { class: 'spacer ok-t' }, 'Reply drafted for you'), src, h('span', { class: 'hint' }, 'Edit it right here')),
         h('label', {}, 'To'), to, h('label', {}, 'Subject'), subj, h('label', {}, 'Message (edit freely)'), bodyEl, out,
-        canDraft ? h('div', { class: 'row' }, canSend ? send : null, gdraft, save, redo, h('div', { class: 'spacer' }), done) : h('p', { class: 'hint' }, 'Your role can read but not reply.'),
+        canDraft ? h('div', { class: 'row' }, canSend ? send : null, redo, gdraft, save, h('div', { class: 'spacer' }), done) : h('p', { class: 'hint' }, 'Your role can read but not reply.'),
         canDraft && !canSend ? h('p', { class: 'hint' }, 'Your role can prepare replies; an owner, admin or manager sends them.') : null));
   }
 
@@ -804,16 +821,16 @@
     const payload = () => ({ mailbox_id: from.value, to: to.value, subject: subj.value, body: bodyEl.value });
     const gdraft = h('button', {}, 'Save to Gmail drafts');
     gdraft.addEventListener('click', busy(gdraft, async () => { try { await api(`${base}/save-draft`, { method: 'POST', body: payload() }); out.replaceChildren(notice('ok', 'Saved in your Gmail drafts. Nothing was sent.')); } catch (e) { out.replaceChildren(notice('error', e.message)); } }));
-    const send = h('button', { class: 'primary' }, 'Send…');
+    const send = h('button', { class: 'primary' }, 'Send');
     send.addEventListener('click', () => sendDialog('Send this email?', [['From', from.selectedOptions[0]?.textContent ?? ''], ['To', to.value], ['Subject', subj.value]], 'Send now', async () => {
       await api(`${base}/send`, { method: 'POST', body: payload() });
       close();
       document.getElementById('main')?.prepend(notice('ok', `Email sent to ${to.value}.`));
     }));
     const actions = h('div', { class: 'row', hidden: true }, canWriteRole(company) && from.options.length ? send : null, from.options.length ? gdraft : h('span', { class: 'hint' }, 'Connect a mailbox to send or save this.'));
-    return h('section', { class: 'card compose' }, h('div', { class: 'row' }, h('h2', { class: 'spacer' }, 'Write with AI'), h('button', { onclick: close, 'aria-label': 'Close' }, '×')),
+    return h('section', { class: 'card compose' }, h('div', { class: 'row' }, h('h2', { class: 'spacer tight' }, 'Write with AI'), h('button', { class: 'small', onclick: close }, 'Clear')),
       h('p', { class: 'hint' }, 'Say or type who it is for and what it is about. Social Desk writes the subject and message and fills in the address; you check, edit and press Send, and it goes from your Gmail.'),
-      h('div', { class: 'finder' }, instr, micButton(instr)), h('div', { class: 'row' }, draftBtn), editor, out, actions);
+      h('div', { class: 'finder' }, instr, micButton(instr), draftBtn), editor, out, actions);
   }
 
   // ---------- Team Work Center ----------

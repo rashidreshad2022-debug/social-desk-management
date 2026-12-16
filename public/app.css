@@ -237,3 +237,44 @@ dialog.task-dlg h3 { font-size: 15px; margin: 16px 0 6px; }
 .cat small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
 .selbar { padding: 8px 0; border-bottom: 1px solid var(--line); }
 ul.results li > input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+
+/* Email Desk layout (matches the Claude design) */
+.page-head { align-items: flex-start; margin-bottom: 12px; }
+button.big { padding: 10px 18px; font-size: 15px; }
+.ed-side { display: grid; gap: 12px; position: sticky; top: 12px; }
+.ed-side .mailboxes { position: static; }
+.mailboxes a { align-items: center; }
+.mb-av { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--teal-soft); color: var(--teal); font-weight: 700; font-size: 12px; }
+.mb-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mb-t .hint { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-note { font-size: 12px; padding: 6px 8px 0; margin: 0; }
+.ed-menu { padding: 8px; display: grid; gap: 4px; }
+.ed-menu button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; font-weight: 600; }
+.ed-menu button:hover { background: var(--teal-soft); }
+.ed-main { display: grid; gap: 16px; min-width: 0; }
+.ed-main > .card, .ed-main > div > .card { margin: 0; }
+h2.tight { margin: 0 0 8px; }
+.inbox-head { align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.cat { flex-direction: column; align-items: flex-start; gap: 2px; border-left-width: 1px !important; }
+.cat-l { display: flex; align-items: center; gap: 8px; }
+.cdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.c-urgent .cdot { background: var(--bad); } .c-later .cdot { background: #f59e0b; } .c-info .cdot { background: #2563eb; }
+.cat.c-urgent[aria-selected="true"] { background: #fef2f2; border-color: var(--bad); }
+.cat.c-later[aria-selected="true"] { background: #fffbeb; border-color: #f59e0b; }
+.cat.c-info[aria-selected="true"] { background: #eff6ff; border-color: #2563eb; }
+ul.mail-list li a { display: flex; gap: 10px; align-items: flex-start; }
+.av { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px; }
+.ml { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ms { font-weight: 600; }
+.ml-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm { gap: 6px; margin-top: 2px; }
+.ok-t { color: var(--teal); }
+#ed-compose .compose { margin: 0; }
+@media (max-width: 820px) {
+  .ed-side { position: static; }
+  .ed-menu { display: flex; overflow-x: auto; }
+  .ed-menu button { flex: none; }
+  .mailboxes .side-note { display: none; }
+  .page-head { flex-wrap: wrap; }
+  .page-head button.big { width: 100%; }
+}
