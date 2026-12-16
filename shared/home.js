@@ -258,6 +258,9 @@
       h('div', { class: 'sd-hero-actions' },
         ctx.canManage ? h('button', { type: 'button', class: 'sd-btn', onclick: () => ctx.go(ctx.routes.newVideo) }, '+ New video') : null,
         ctx.canManage ? h('button', { type: 'button', class: 'sd-btn primary', onclick: () => ctx.go(ctx.routes.newTask) }, '+ New task') : null)));
+    // On phones the header menu is replaced by the bottom tabs; these keep every header section one tap away.
+    root.append(h('nav', { class: 'sd-jump', 'aria-label': 'Home sections' }, [['tools', 'Workspace'], ['reports', 'Reports'], ['feedback', 'Feedback']].map(([k, l]) =>
+      h('button', { type: 'button', onclick: () => goHomeAt(ctx, k) }, l))));
     if (ctx.commandBox) root.append(h('section', { class: 'sd-card sd-command' }, ctx.commandBox));
 
     // Overview
@@ -407,6 +410,19 @@
       ['Payments recorded (CAD)', money(R.rows[0].paid_cents)].map(q).join(','), ['Outstanding on issued invoices (CAD)', money(R.rows[0].outstanding_cents)].map(q).join(','), '',
       [`Completed work — ${R.chart.sub}`].map(q).join(','), ...R.chart.bars.map((b) => [b.w, b.v].map(q).join(','))];
     return lines.join('\r\n') + '\r\n';
+  }
+
+  // Gives every table cell its column name, so phones can show each row as a card (see home.css).
+  function labelTables(root = document) {
+    for (const t of root.querySelectorAll('main table:not(.items):not(.sd-table)')) {
+      const heads = [...(t.tHead?.rows[0]?.cells ?? [])].map((c) => c.textContent.trim());
+      if (!heads.length) continue;
+      for (const row of t.tBodies[0]?.rows ?? []) [...row.cells].forEach((c, i) => { if (i > 0 && heads[i] && c.dataset.label !== heads[i]) c.dataset.label = heads[i]; });
+    }
+  }
+  if (typeof MutationObserver === 'function') {
+    let queued = false;
+    new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; labelTables(); }); }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   window.SocialDeskHome = { MODULES, header, tabbar, render, report, chartSeries, describe, csv, range, view };

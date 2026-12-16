@@ -62,7 +62,13 @@
   let stopActive = null;
   function voice(field) {
     const status = h('span', { class: 'voice-status', role: 'status' });
-    if (!S.dict) { status.textContent = 'Voice: use your keyboard\'s microphone key, or open this in the Claude desktop app or Chrome.'; return h('div', { class: 'voice' }, status); }
+    if (!S.dict) {
+      // The Claude phone app gives pages no microphone: the button opens the keyboard, whose own 🎤 key types what you say.
+      const kb = h('button', { type: 'button', class: 'voice-btn' }, '🎤 Speak');
+      kb.addEventListener('click', () => { field.focus(); status.textContent = 'Tap the 🎤 key on your keyboard and speak (for Dari, switch the keyboard to Persian first). Your words appear here to check.'; });
+      status.textContent = '';
+      return h('div', { class: 'voice' }, kb, status);
+    }
     const btn = h('button', { type: 'button', class: 'voice-btn', 'aria-pressed': 'false' }, '🎤 Speak');
     let on = false;
     let base = '';
@@ -1010,7 +1016,7 @@
         `Thanks for your offer. The price is ${x.price ? `$${x.price}` : 'as listed'}. Let me check and get back to you.`,
         `Great, which day and time works for you to pick it up?${x.pickup ? ` It is at: ${x.pickup}.` : ''}`,
         x.delivery ? `Delivery: ${x.delivery}. Would you like that?` : 'Sorry, this item is pickup only.',
-      ].map((t) => h('div', { class: 'row' }, h('span', { class: 'spacer' }, t), h('button', { onclick: () => navigator.clipboard?.writeText(t).catch(() => {}) }, 'Copy')))) : null);
+      ].map((t) => h('div', { class: 'row tpl-row' }, h('span', { class: 'spacer' }, t), h('button', { onclick: () => navigator.clipboard?.writeText(t).catch(() => {}) }, 'Copy')))) : null);
   }
   function postPlan(main) {
     if (!manager()) { add(main, notice('info', 'Only managers plan posts.')); return; }
