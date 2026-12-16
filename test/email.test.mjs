@@ -277,6 +277,15 @@ test('Write with AI takes the address from spoken words and never invents one', 
   assert.match(seen.ai.at(-1).body.messages[0].content, /sara@client\.example/);
   const none = await alice.req('POST', `/api/companies/${coA}/email/compose`, { instruction: 'thank Sara for signing' });
   assert.equal(none.data.to, '');
+  // Only a name: the address comes from people who wrote before; the mailbox comes from "from my office email".
+  const [box] = (await alice.req('GET', `/api/companies/${coA}/email`)).data.mailboxes;
+  const named = await alice.req('POST', `/api/companies/${coA}/email/compose`, { instruction: 'Email Sara from my office email about Monday' });
+  assert.equal(named.data.to, 'sara@client.example');
+  assert.equal(named.data.to_name, 'Sara');
+  assert.equal(named.data.from_mailbox_id, box.id);
+  const unknown = await alice.req('POST', `/api/companies/${coA}/email/compose`, { instruction: 'Email Zed about Monday' });
+  assert.equal(unknown.data.to, '');
+  assert.deepEqual(unknown.data.to_matches, []);
 });
 
 test('disconnecting revokes access and forgets the sorted list', async () => {
