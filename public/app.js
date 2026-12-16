@@ -649,7 +649,7 @@
       isAdminRole(company) ? h('a', { class: 'add', href: `#/c/${company.id}/connections` }, '+ Connect a mailbox') : null);
 
     // Smart Finder
-    const q = h('input', { type: 'search', placeholder: 'e.g. invoice from Atlas Travel in March · emails from Sara last week', 'aria-label': 'What are you looking for?' });
+    const q = h('input', { type: 'search', placeholder: 'e.g. invoice from Atlas Travel in March · delete newsletters from last month', 'aria-label': 'What are you looking for?' });
     const results = h('div');
     const find = h('button', { class: 'primary' }, 'Find');
     const doFind = busy(find, async () => {
@@ -657,17 +657,42 @@
       results.replaceChildren(h('p', { class: 'hint' }, 'Searching…'));
       try {
         const x = await api(`${base}/find`, { method: 'POST', body: { text: q.value, mailbox_id: mailbox } });
+        const del = x.intent === 'delete';
+        // Tick boxes to choose emails to delete. For "delete …" requests every match starts ticked.
+        const boxes = x.can_delete ? x.results.map((m) => { const cb = h('input', { type: 'checkbox', checked: del, 'aria-label': `Select ${m.subject || 'email'}` }); cb.msg = m; return cb; }) : [];
+        const picked = () => boxes.filter((b) => b.checked).map((b) => b.msg);
+        const delBtn = h('button', { class: 'danger' });
+        const label = () => { const n = picked().length; delBtn.textContent = n ? `Delete ${n} email${n > 1 ? 's' : ''}…` : 'Tick emails to delete'; delBtn.disabled = !n; };
+        boxes.forEach((b) => b.addEventListener('change', label));
+        const all = h('input', { type: 'checkbox', checked: del, 'aria-label': 'Select all' });
+        all.addEventListener('change', () => { boxes.forEach((b) => { b.checked = all.checked; }); label(); });
+        delBtn.addEventListener('click', () => {
+          const list = picked();
+          const from = [...new Set(list.map((m) => m.from_name || m.from_addr))];
+          sendDialog(`Delete ${list.length} email${list.length > 1 ? 's' : ''}?`,
+            [['From', from.slice(0, 3).join(', ') + (from.length > 3 ? ` and ${from.length - 3} more` : '')], ['Mailbox', [...new Set(list.map((m) => m.mailbox))].join(', ')], ['Where they go', 'Gmail Trash. Gmail keeps them there for 30 days, so you can still restore them.']],
+            'Delete', async () => {
+              const r2 = await api(`${base}/trash`, { method: 'POST', body: { messages: list.map((m) => ({ id: m.id, mailbox_id: m.mailbox_id })) } });
+              const msg = `Deleted ${r2.deleted} email${r2.deleted === 1 ? '' : 's'} (moved to Gmail Trash).${r2.problems.length ? ' ' + r2.problems.join(' · ') : ''}`;
+              render(); // the sorted lists below change too
+              setTimeout(() => document.getElementById('main')?.prepend(notice(r2.problems.length ? 'warn' : 'ok', msg)), 80);
+            });
+        });
+        label();
         results.replaceChildren(
-          h('div', { class: 'chips' }, h('span', { class: 'hint' }, 'Understood as:'), x.understood.map((c) => h('span', { class: 'chip' }, c))),
+          h('div', { class: 'chips' }, h('span', { class: 'hint' }, del ? 'To delete:' : 'Understood as:'), x.understood.map((c) => h('span', { class: 'chip' }, c))),
           ...x.problems.map((p) => notice('warn', p)),
-          x.results.length ? h('ul', { class: 'results' }, x.results.map((m) => h('li', {},
+          del && x.results.length ? notice('warn', `Found ${x.results.length} email${x.results.length > 1 ? 's' : ''}. Check the list, untick any to keep, then press Delete. Nothing is deleted before you confirm.`) : null,
+          del && !x.can_delete ? notice('info', 'Only an owner, admin or manager can delete emails.') : null,
+          x.results.length && x.can_delete ? h('div', { class: 'row selbar' }, h('label', { class: 'row' }, all, 'All'), h('div', { class: 'spacer' }), delBtn) : null,
+          x.results.length ? h('ul', { class: 'results' }, x.results.map((m, i) => h('li', {}, boxes[i] ?? null,
             h('div', { class: 'spacer' }, h('strong', {}, m.subject || '(no subject)'), h('div', { class: 'hint' }, `${m.from_name || m.from_addr} · ${when(m.received_at)} · ${m.mailbox}`), h('div', { class: 'snip' }, m.snippet)),
             h('a', { class: 'button-link', href: m.open_url, target: '_blank', rel: 'noopener' }, 'Open in Gmail ↗')))) : h('p', { class: 'hint' }, 'No email matched. Try fewer words or a wider date.'));
       } catch (e) { results.replaceChildren(notice('error', e.message)); }
     });
     find.addEventListener('click', doFind);
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter') doFind(e); });
-    const finder = h('section', { class: 'card' }, h('h2', {}, 'Smart Finder'), h('p', { class: 'hint' }, 'Type or say what you remember: a name, a date or period, a subject or words from the email.'),
+    const finder = h('section', { class: 'card' }, h('h2', {}, 'Smart Finder'), h('p', { class: 'hint' }, 'Type or say what you remember: a name or email address, a date or period, a subject or words from the email. To clean up, start with “delete”, e.g. “delete all emails from Design Tool”.'),
       h('div', { class: 'finder' }, q, micButton(q, () => doFind()), find), results);
 
     // Write with AI
@@ -684,7 +709,8 @@
     }));
 
     // Categories, list and detail
-    const tabs = h('div', { class: 'cats', role: 'tablist' }, CATS.map(([k, l]) => h('a', { role: 'tab', class: `cat c-${k}`, href: link(mailbox, k), 'aria-selected': String(k === cat) }, h('span', {}, l), h('b', {}, counts[k]))));
+    const CAT_HINT = { urgent: 'Answer today · replies ready', later: 'Answer this week · replies ready', info: 'Marketing & subscriptions · just to know' };
+    const tabs = h('div', { class: 'cats', role: 'tablist' }, CATS.map(([k, l]) => h('a', { role: 'tab', class: `cat c-${k}`, href: link(mailbox, k), 'aria-selected': String(k === cat) }, h('span', {}, l, h('small', {}, CAT_HINT[k])), h('b', {}, counts[k]))));
     const items = st.mailboxes.length ? await api(`${base}/items?mailbox=${mailbox}&category=${cat}`) : [];
     const list = h('ul', { class: 'mail-list' }, items.map((it) => h('li', { 'aria-current': it.id === itemId ? 'true' : null },
       h('a', { href: link(mailbox, cat, it.id) }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, it.from_name || it.from_addr), h('span', { class: 'hint' }, when(it.received_at))),
@@ -755,20 +781,22 @@
 
   function composer(company, st, mailbox, close) {
     const base = `/api/companies/${company.id}/email`;
-    const instr = h('textarea', { placeholder: 'e.g. Write to sara@example.com: thank her for the meeting and ask for the signed contract by Friday', 'aria-label': 'What should the email say?' });
+    const instr = h('textarea', { placeholder: 'e.g. Email sara at example dot com: thank her for the meeting and ask for the signed contract by Friday', 'aria-label': 'What should the email say?' });
     const from = h('select', { 'aria-label': 'Send from' }, st.mailboxes.filter((m) => m.status === 'connected').map((m) => h('option', { value: m.id, selected: m.id === mailbox }, `${m.label} · ${m.address}`)));
     const to = h('input', { 'aria-label': 'To', placeholder: 'name@example.com' });
+    const toHint = h('div', { class: 'hint' });
     const subj = h('input', { 'aria-label': 'Subject' });
     const bodyEl = h('textarea', { class: 'draft', 'aria-label': 'Message' });
     const src = h('span', { class: 'chip' });
     const out = h('div');
     const editor = h('div', { class: 'reply', hidden: true }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, 'Draft'), src),
-      h('label', {}, 'From'), from, h('label', {}, 'To'), to, h('label', {}, 'Subject'), subj, h('label', {}, 'Message (edit freely)'), bodyEl);
+      h('label', {}, 'From'), from, h('label', {}, 'To'), to, toHint, h('label', {}, 'Subject'), subj, h('label', {}, 'Message (edit freely)'), bodyEl);
     const draftBtn = h('button', { class: 'primary' }, 'Draft it');
     draftBtn.addEventListener('click', busy(draftBtn, async () => {
       try {
         const d = await api(`${base}/compose`, { method: 'POST', body: { instruction: instr.value } });
         if (d.to && !to.value) to.value = d.to;
+        toHint.textContent = to.value ? (d.to ? 'Filled in from what you said or typed. Check it before sending.' : '') : 'Add the address, or say it, e.g. “sara at example dot com”.';
         subj.value = d.subject; bodyEl.value = d.body; src.textContent = SRC[d.source];
         editor.hidden = false; actions.hidden = false;
       } catch (e) { out.replaceChildren(notice('error', e.message)); }
@@ -784,7 +812,7 @@
     }));
     const actions = h('div', { class: 'row', hidden: true }, canWriteRole(company) && from.options.length ? send : null, from.options.length ? gdraft : h('span', { class: 'hint' }, 'Connect a mailbox to send or save this.'));
     return h('section', { class: 'card compose' }, h('div', { class: 'row' }, h('h2', { class: 'spacer' }, 'Write with AI'), h('button', { onclick: close, 'aria-label': 'Close' }, '×')),
-      h('p', { class: 'hint' }, 'Say or type what the email is about. You get a subject and message to edit before anything is sent.'),
+      h('p', { class: 'hint' }, 'Say or type who it is for and what it is about. Social Desk writes the subject and message and fills in the address; you check, edit and press Send, and it goes from your Gmail.'),
       h('div', { class: 'finder' }, instr, micButton(instr)), h('div', { class: 'row' }, draftBtn), editor, out, actions);
   }
 

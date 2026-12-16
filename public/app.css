@@ -234,3 +234,6 @@ dialog.task-dlg h3 { font-size: 15px; margin: 16px 0 6px; }
 @media (max-width: 1000px) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .board { grid-template-columns: minmax(0, 1fr); } .people { flex-wrap: nowrap; overflow-x: auto; } .pchip { flex: none; } }
 .card .tiles { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.cat small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.selbar { padding: 8px 0; border-bottom: 1px solid var(--line); }
+ul.results li > input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
