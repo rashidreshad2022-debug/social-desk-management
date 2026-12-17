@@ -42,3 +42,22 @@ test('“not cartoon” asks for a photo, in English and Dari', () => {
   for (const t of ['یک عکس واقعی، نه کارتونیک', 'not cartoon, a real photo', 'عکس طبیعی بدون نقاشی', 'realistic photo, no illustration']) assert.equal(pictureStyle(t), 'photo', t);
   for (const t of ['make a cartoon poster', 'کارتونی بساز']) assert.equal(pictureStyle(t), 'cartoon', t);
 });
+
+test('FLUX on Cloudflare Workers AI: Claude’s description goes in, a real JPEG comes back', async (t) => {
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString('base64');
+  let reply = { success: true, result: { image: JPEG } };
+  const f = await fake(() => reply);
+  t.after(() => { f.s.closeAllConnections(); f.s.close(); });
+  assert.equal(imageReady(imageConfig({ SD_IMAGE_PROVIDER: 'cloudflare', SD_IMAGE_API_KEY: 'cf' })), false); // needs the account id
+  const cfg = imageConfig({ SD_IMAGE_PROVIDER: 'cloudflare', SD_IMAGE_API_KEY: 'cf-token', SD_CF_ACCOUNT_ID: '0123456789abcdef0123456789abcdef' });
+  assert.equal(imageReady(cfg), true);
+  assert.equal(cfg.model, '@cf/black-forest-labs/flux-1-schnell');
+  const a = await makeImage({ ...cfg, url: f.url }, { picture: 'a recruiter interviews a young man; a warehouse behind the window', style: 'photo', format: 'portrait' });
+  assert.equal(a, `data:image/jpeg;base64,${JPEG}`);
+  assert.equal(f.seen[0].headers.authorization, 'Bearer cf-token');
+  assert.match(f.seen[0].body.prompt, /realistic editorial photograph for a social media poster: a recruiter interviews/);
+  assert.equal(f.seen[0].body.steps, 8);
+  // Anything that is not a picture is refused.
+  reply = { success: true, result: { image: Buffer.from('<html>').toString('base64') } };
+  await assert.rejects(makeImage({ ...cfg, url: f.url }, { picture: 'x', style: 'photo' }), /no picture/);
+});
