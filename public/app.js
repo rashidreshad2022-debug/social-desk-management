@@ -1432,11 +1432,13 @@
   const VSTAT = { uploading: ['Upload not finished', 'overdue'], analysing: ['Claude is listening', 'draft'], ready: ['Ready to edit', 'live'], failed: ['Problem', 'overdue'],
     queued: ['Waiting', 'draft'], rendering: ['Being made', 'draft'], done: ['Ready', 'live'] };
   const VLANGS = ['English', 'Persian (Farsi)', 'Dari', 'Pashto', 'Arabic', 'Urdu', 'French', 'Spanish', 'Turkish', 'German', 'Hindi', 'Chinese', 'Russian'];
+  const VSHAPES = [['original', 'Same as recorded'], ['vertical', 'Vertical 9:16 (Reels, TikTok, Shorts)'], ['square', 'Square 1:1 (Instagram post)'], ['wide', 'Wide 16:9 (YouTube)']];
   const VCHIPS = [
     ['Edit it like a professional', 'Edit it like a professional video editor with 20 years of experience: remove the empty pauses, the ums and the words said twice, and clean the background noise. Keep it natural.'],
     ['Remove empty pauses', 'Remove the empty pauses and silences.'],
     ['Remove um / uh and repeats', 'Remove um, uh and words or sentences I said twice.'],
     ['Remove noise, horns, laughter', 'Remove the background noise, car horns, laughter and other disturbing sounds.'],
+    ['Vertical for Reels / TikTok', 'Make it vertical 9:16 for Reels and TikTok.'],
   ];
   // The file goes up in 32 MB pieces, each tried three times, so a long video survives a weak connection.
   function sendPiece(url, blob, onProgress) {
@@ -1542,9 +1544,9 @@
     const doneVersions = () => ed.versions.filter((v) => v.status === 'done');
     const baseLen = (v) => (v.base_n ? ed.versions.find((x) => x.n === v.base_n)?.duration ?? ed.duration : ed.duration);
 
-    async function submit(instruction, from, subs, out) {
+    async function submit(instruction, from, subs, out, extra = {}) {
       try {
-        ed = await api(`${eb}/edit`, { method: 'POST', body: { instruction, from_version: from || undefined, ...(subs ? { subtitles: subs } : {}) } });
+        ed = await api(`${eb}/edit`, { method: 'POST', body: { instruction, from_version: from || undefined, ...(subs ? { subtitles: subs } : {}), ...extra } });
         for (const t of main.querySelectorAll('.ve-ask textarea, .ve-more textarea')) t.value = '';
         draw();
         window.scrollTo({ top: document.getElementById('ve-versions')?.offsetTop ?? 0, behavior: 'smooth' });
@@ -1579,11 +1581,103 @@
       return box;
     }
 
+    // The words from a subtitle file (when the server has no speech-to-text), and background music.
+    function extrasBox() {
+      const out = h('div', { 'aria-live': 'polite' });
+      const wf = h('input', { type: 'file', accept: '.srt,.vtt,.json,.txt', class: 'mk-file', id: 've-words' });
+      wf.addEventListener('change', async () => {
+        const file = wf.files[0]; if (!file) return;
+        try { ed = await api(`${eb}/transcript`, { method: 'POST', body: { name: file.name, text: await file.text() } }); draw(); }
+        catch (e) { out.replaceChildren(notice('error', e.message)); }
+      });
+      const mf = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.aac,.ogg', class: 'mk-file', id: 've-musicfile' });
+      mf.addEventListener('change', async () => {
+        const file = mf.files[0]; if (!file) return;
+        out.replaceChildren(notice('info', 'Uploading the music…'));
+        try { await sendPiece(`${eb}/music`, file, () => {}); ed = await api(eb); draw(); }
+        catch (e) { out.replaceChildren(notice('error', e.message)); }
+      });
+      const rmMusic = h('button', { class: 'ghost' }, 'Remove the music');
+      rmMusic.addEventListener('click', busy(rmMusic, async () => { ed = await api(`${eb}/music`, { method: 'DELETE' }); draw(); }));
+      return h('div', { class: 've-extras' },
+        h('div', { class: 'row wrap' }, h('label', { for: 've-words', class: 'mk-pick small', role: 'button', tabindex: '0' }, '📄 Words of the video (.srt / .vtt)'), wf,
+          h('span', { class: 'hint spacer' }, ed.analysis.transcript ? 'Already has words. A new file replaces them.' : 'Needed to remove repeated sentences and ums, and for subtitles, when the server has no speech-to-text. Make it free in CapCut, YouTube Studio or Premiere (Export captions as .srt).')),
+        h('div', { class: 'row wrap' }, h('label', { for: 've-musicfile', class: 'mk-pick small', role: 'button', tabindex: '0' }, ed.has_music ? '🎵 Change the music' : '🎵 Add background music'), mf,
+          ed.has_music ? rmMusic : h('span', { class: 'hint spacer' }, 'MP3, M4A or WAV. Use music you have the right to use. Switch it on under “Finish” on a version.')),
+        out);
+    }
+
+    function finishChips(f) {
+      if (!f) return null;
+      const c = [f.shape !== 'original' ? VSHAPES.find((x) => x[0] === f.shape)?.[1] : '', f.speed !== 1 ? `Speed ×${f.speed}` : '', f.title ? `Title: “${f.title}”` : '', f.music ? '🎵 Background music' : '', f.fade ? 'Fade in and out' : '', f.loudness ? 'Even sound level' : ''].filter(Boolean);
+      return c.length ? h('div', { class: 'row wrap' }, c.map((x) => h('span', { class: 'chip' }, x))) : null;
+    }
+
+    // The editor's tools on a finished version: a timeline (mark a part while watching), editing by the text, and finishing.
+    function proTools(v, player) {
+      const out = h('div', { 'aria-live': 'polite' });
+      const send = (body, btn) => busy(btn, async () => { out.replaceChildren(notice('info', 'Making the new version…')); await submit('', v.id, null, out, body); });
+      // Timeline
+      let a = null, b = null;
+      const where = h('strong', { class: 've-range' }, 'Nothing marked yet');
+      const show = () => { where.textContent = a !== null && b !== null ? `${vfmt(a)} → ${vfmt(b)} (${vfmt(b - a)})` : a !== null ? `From ${vfmt(a)} … press “Set end”` : 'Nothing marked yet'; };
+      const setA = h('button', { type: 'button' }, '⟦ Set start here'), setB = h('button', { type: 'button' }, 'Set end here ⟧');
+      setA.addEventListener('click', () => { a = player.currentTime; if (b !== null && b <= a) b = null; show(); });
+      setB.addEventListener('click', () => { b = player.currentTime; if (a === null || b <= a) a = Math.max(0, b - 5); show(); });
+      const ok = () => { if (a === null || b === null || b - a < 0.1) { out.replaceChildren(notice('error', 'Play the video, press “Set start here” and “Set end here” to mark a part.')); return false; } return true; };
+      const cut = h('button', { class: 'primary' }, '✂ Cut out this part'), mute = h('button', {}, '🔇 Make this part silent'), keep = h('button', {}, '▭ Keep only this part');
+      const preview = h('button', { type: 'button' }, '▶ Play the marked part');
+      preview.addEventListener('click', () => { if (a === null) return; player.currentTime = a; player.play(); const stop = () => { if (b !== null && player.currentTime >= b) { player.pause(); player.removeEventListener('timeupdate', stop); } }; player.addEventListener('timeupdate', stop); });
+      cut.addEventListener('click', (e) => ok() && send({ hand: { cuts: [{ start: a, end: b }], summary: `Cut ${vfmt(a)} to ${vfmt(b)} by hand.` } }, cut)(e));
+      mute.addEventListener('click', (e) => ok() && send({ hand: { mutes: [{ start: a, end: b }], summary: `Made ${vfmt(a)} to ${vfmt(b)} silent by hand.` } }, mute)(e));
+      keep.addEventListener('click', (e) => ok() && send({ hand: { keep: [a, b], summary: `Kept only ${vfmt(a)} to ${vfmt(b)}.` } }, keep)(e));
+      const timeline = h('details', { class: 've-tool' }, h('summary', {}, '✂ Timeline: mark a part while you watch'),
+        h('p', { class: 'hint' }, 'Play or drag the video to the start of the part, press “Set start here”, then go to its end and press “Set end here”.'),
+        h('div', { class: 'row wrap' }, setA, setB, where, preview), h('div', { class: 'row wrap' }, cut, mute, keep));
+      // Editing by text
+      const list = h('div', { class: 've-lines' }, h('p', { class: 'hint' }, 'Loading the words…'));
+      const rm = h('button', { class: 'primary' }, '✂ Remove the ticked lines');
+      const textTool = h('details', { class: 've-tool' }, h('summary', {}, '📝 Edit by the text: tick the sentences to remove'), list, h('div', { class: 'row' }, rm));
+      let lines = [];
+      textTool.addEventListener('toggle', async () => {
+        if (!textTool.open || lines.length) return;
+        try { lines = (await api(`${eb}/versions/${v.id}/lines`)).lines; } catch (e) { list.replaceChildren(notice('error', e.message)); return; }
+        if (!lines.length) { list.replaceChildren(notice('warn', 'There are no words for this video yet. Add its subtitle file (.srt) above, at “Words of the video”, or switch on speech-to-text.')); return; }
+        list.replaceChildren(...lines.map((l, i) => h('div', { class: 've-line' }, h('input', { type: 'checkbox', id: `vl-${v.id}-${i}`, 'aria-label': `Remove the line at ${vfmt(l.start)}` }),
+          h('button', { type: 'button', class: 'linkish', title: 'Play from here', onclick: () => { player.currentTime = l.start; player.play(); } }, vfmt(l.start)), h('label', { for: `vl-${v.id}-${i}` }, l.text))));
+      });
+      rm.addEventListener('click', (e) => {
+        const picked = lines.filter((_, i) => document.getElementById(`vl-${v.id}-${i}`)?.checked);
+        if (!picked.length) { out.replaceChildren(notice('error', 'Tick the lines to remove first.')); return; }
+        send({ hand: { cuts: picked.map((l) => ({ start: l.start, end: l.end })), summary: `Removed ${picked.length} line${picked.length > 1 ? 's' : ''} by the text.` } }, rm)(e);
+      });
+      // Finishing
+      const f = v.finish ?? {};
+      const shape = h('select', { id: `vf-shape-${v.id}` }, VSHAPES.map(([k, l]) => h('option', { value: k, selected: f.shape === k }, l)));
+      const speed = h('select', { id: `vf-speed-${v.id}` }, [1, 1.1, 1.25, 1.5, 2].map((x) => h('option', { value: String(x), selected: Number(f.speed ?? 1) === x }, x === 1 ? 'Normal speed' : `×${x} faster`)));
+      const title = h('input', { id: `vf-title-${v.id}`, maxlength: '80', value: f.title ?? '', placeholder: 'e.g. 5 tips for your first job in Canada' });
+      const fade = h('input', { type: 'checkbox', id: `vf-fade-${v.id}`, checked: !!f.fade });
+      const loud = h('input', { type: 'checkbox', id: `vf-loud-${v.id}`, checked: f.loudness !== false });
+      const music = h('input', { type: 'checkbox', id: `vf-music-${v.id}`, checked: !!f.music, disabled: !ed.has_music });
+      const vol = h('input', { type: 'range', id: `vf-vol-${v.id}`, min: '0.05', max: '0.6', step: '0.05', value: String(f.music_volume ?? 0.25), 'aria-label': 'Music volume' });
+      const make = h('button', { class: 'primary' }, '🎨 Make a new version with these');
+      make.addEventListener('click', send({ get finish() { return { shape: shape.value, speed: Number(speed.value), title: title.value, fade: fade.checked, loudness: loud.checked, music: music.checked, music_volume: Number(vol.value) }; } }, make));
+      const finishTool = h('details', { class: 've-tool' }, h('summary', {}, '🎨 Finish: shape for Reels/TikTok, speed, title, music'),
+        h('div', { class: 'grid2' }, h('div', {}, h('label', { for: shape.id }, 'Picture shape'), shape), h('div', {}, h('label', { for: speed.id }, 'Speed'), speed)),
+        h('label', { for: title.id }, 'Title at the start (3 seconds)'), title,
+        h('label', { class: 'row ve-check', for: fade.id }, fade, h('span', {}, 'Fade in at the start and out at the end')),
+        h('label', { class: 'row ve-check', for: loud.id }, loud, h('span', {}, 'Even sound level (like YouTube and Instagram expect)')),
+        h('label', { class: 'row ve-check', for: music.id }, music, h('span', {}, ed.has_music ? 'Background music, quieter when someone speaks' : 'Background music: add a music file above first')),
+        ed.has_music ? h('div', { class: 'row' }, h('span', { class: 'hint' }, 'Music volume'), vol) : null,
+        h('div', { class: 'row' }, make));
+      return h('div', { class: 've-tools' }, timeline, textTool, finishTool, out);
+    }
+
     function versionCard(v) {
       const card = h('section', { class: 'card ve-ver' });
       const head = h('div', { class: 'row' }, h('h3', { class: 'spacer' }, `Version ${v.n}`, h('span', { class: 'hint' }, v.base_n ? ` · changes to version ${v.base_n}` : ' · from the original')),
         h('span', { class: `badge ${VSTAT[v.status][1]}` }, VSTAT[v.status][0]));
-      add(card, head, h('blockquote', { class: 'mk-quote' }, v.instruction), v.summary ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
+      add(card, head, h('blockquote', { class: 'mk-quote' }, v.instruction), v.summary && v.source !== 'hand' ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
       if (v.notes) add(card, notice('warn', v.notes));
       if (['queued', 'rendering'].includes(v.status)) {
         add(card, h('progress', { id: `vp-${v.id}`, max: '1', value: String(v.progress), class: 've-bar' }), h('p', { id: `vm-${v.id}`, class: 'hint' }, v.message),
@@ -1604,8 +1698,10 @@
         h('div', { class: 've-saved' }, before - v.duration >= 1 ? `${vfmt(before - v.duration)} shorter` : 'Same length')),
       removed.length ? h('div', { class: 'row wrap' }, removed.map(([l, s]) => h('span', { class: 'chip' }, `${l}: ${vfmt(s)} removed`)), v.cleanup !== 'off' ? h('span', { class: 'chip' }, `Sound cleaned (${v.cleanup})`) : null, v.mutes ? h('span', { class: 'chip' }, `${v.mutes} part${v.mutes > 1 ? 's' : ''} made silent`) : null) : null,
       player,
-      h('div', { class: 'row wrap' }, h('a', { class: 'button-link primary', href: `${vurl}?download=1` }, `⬇ Download MP4 (${vsize(v.size)})`),
+      finishChips(v.finish),
+      h('div', { class: 've-dl' }, h('a', { class: 'button-link primary big', href: `${vurl}?download=1`, download: '' }, `⬇ Download to your computer (MP4, ${vsize(v.size)})`),
         v.subtitles.map((s) => h('a', { class: 'button-link', href: `${eb}/versions/${v.id}/subtitles?lang=${encodeURIComponent(s.lang)}` }, `⬇ Subtitles: ${s.lang} (.srt)`))));
+      if (data.can_write) add(card, proTools(v, player));
       if (data.can_write) {
         const ta = h('textarea', { id: `ve-more-${v.id}`, rows: '2', placeholder: 'Not quite right? e.g. “At 12:30 to 12:45 cut this part.” “At 30:10 there is a horn, make it silent.” “Add Pashto subtitles.”' });
         const at = h('button', { type: 'button', title: 'Writes the time where the video is now' }, '⏱ Add the time of the video');
@@ -1642,7 +1738,8 @@
           ed.status === 'analysing' ? [h('progress', { id: `vp-${ed.id}`, max: '1', value: String(ed.progress), class: 've-bar' }), h('p', { id: `vm-${ed.id}`, class: 'hint' }, ed.message)] : null,
           ed.status === 'ready' ? h('ul', { class: 'plain ve-facts' },
             h('li', {}, `🔇 Pauses longer than 0.7 s: ${a.pauses ?? 0}${a.pause_seconds ? ` (together ${vfmt(a.pause_seconds)})` : ''}`),
-            h('li', {}, a.transcript ? `🗣 Words found: ${a.words || a.segments}${a.language ? ` · language: ${a.language}` : ''}` : '🗣 Words: not available (speech-to-text is not switched on, or nobody speaks)')) : null));
+            h('li', {}, a.transcript ? `🗣 Words found: ${a.words || a.segments}${a.language ? ` · language: ${a.language}` : ''}${a.transcript_file ? ` · from ${a.transcript_file}` : ''}` : '🗣 Words: not available (speech-to-text is not switched on, or nobody speaks)')) : null,
+          ed.status === 'ready' && data.can_write ? extrasBox() : null));
         if (data.can_write && ['ready', 'analysing'].includes(ed.status)) add(main, editBox());
       }
       if (ed.versions.length) add(main, h('h2', { id: 've-versions' }, 'Edited versions'), ed.versions.map(versionCard));

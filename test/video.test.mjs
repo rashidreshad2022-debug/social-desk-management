@@ -115,6 +115,19 @@ test('the cut list: times, pauses, ums, repeated words, plans by rules, subtitle
   assert.deepEqual(C.soundCuts(t.segments, []), [[3, 4]]);
   assert.equal(C.fmt(3725), '1:02:05');
   assert.equal(C.parseTime('۱۲:۳۰'), 750);
+  // A sentence said twice, from a plain subtitle file with no word times: the first take goes.
+  const fa2 = C.parseTranscript('1\n00:00:01,000 --> 00:00:03,000\nامیدوارم حالتان خوب باشه.\n\n2\n00:00:03,000 --> 00:00:05,000\nامیدوارم حالتان خوب باشه.\n\n3\n00:00:05,500 --> 00:00:07,000\nامروز شروع میکنیم\n');
+  const rep = C.repeatCuts(C.wordsOf(fa2));
+  assert.equal(rep.length, 1);
+  assert.ok(rep[0][0] < 1.1 && Math.abs(rep[0][1] - 3) < 0.1, JSON.stringify(rep));
+  const ed2 = C.buildEdit({ duration: 8, analysis: { silences: [], ...fa2 }, plan: C.cleanPlan(C.rulePlan('کلمات تکراری را حذف کن'), 8) });
+  assert.ok(ed2.removed.repeats >= 1.9, JSON.stringify(ed2.removed));
+  // Finishing: picture shape and speed from words, and kept from version to version.
+  const f1 = C.finishOf(null, C.cleanPlan(C.rulePlan('make it vertical for TikTok'), 60));
+  assert.equal(f1.shape, 'vertical');
+  const f2 = C.finishOf(f1, C.cleanPlan(C.rulePlan('cut 0:05 to 0:08'), 60), { speed: 1.5 });
+  assert.deepEqual([f2.shape, f2.speed], ['vertical', 1.5]);
+  assert.deepEqual(C.handPlan({ keep: [5, 20] }, 60).cuts.map((c) => [c.start, c.end]), [[0, 5], [20, 60]]);
 });
 
 test('upload in pieces, Claude edits, watch, download, subtitles, a second round, roles', { skip }, async () => {
@@ -188,6 +201,40 @@ test('upload in pieces, Claude edits, watch, download, subtitles, a second round
   const v3 = (await alice.req('GET', `/api/companies/${co}/video/${up.id}`)).data.versions[0];
   assert.equal(v3.status, 'done', v3.message);
   assert.deepEqual(v3.subtitles.map((x) => x.lang), ['Spoken language']);
+  // Round 4, like CapCut: background music, vertical for Reels, a bit faster, a title and fades, with no words to Claude.
+  const song = join(dir, 'song.m4a');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=220:d=3', '-c:a', 'aac', song]);
+  const mus = await alice.req('POST', `/api/companies/${co}/video/${up.id}/music`, undefined, { body: readFileSync(song), headers: { 'Content-Type': 'application/octet-stream' } });
+  assert.equal(mus.status, 200);
+  assert.equal((await alice.req('POST', `/api/companies/${co}/video/${up.id}/music`, undefined, { body: Buffer.from('not music'), headers: { 'Content-Type': 'application/octet-stream' } })).status, 400);
+  await alice.req('POST', `/api/companies/${co}/video/${up.id}/music`, undefined, { body: readFileSync(song), headers: { 'Content-Type': 'application/octet-stream' } });
+  const r4 = await alice.req('POST', `/api/companies/${co}/video/${up.id}/edit`, { from_version: v3.id, finish: { shape: 'vertical', speed: 1.25, title: 'Hello', fade: true, music: true } });
+  assert.equal(r4.status, 200, JSON.stringify(r4.data));
+  await idle();
+  const v4 = (await alice.req('GET', `/api/companies/${co}/video/${up.id}`)).data.versions[0];
+  assert.equal(v4.status, 'done', v4.message);
+  assert.equal(v4.finish.shape, 'vertical');
+  assert.equal(v4.finish.music, true);
+  assert.ok(Math.abs(v4.duration - v3.duration / 1.25) < 0.3, `${v3.duration} -> ${v4.duration}`);
+  const dims = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height', '-of', 'json', join(vdir, co, up.id, 'v4.mp4')])).streams[0];
+  assert.ok(dims.height > dims.width * 1.6, JSON.stringify(dims));
+  // Round 5, by hand on the timeline: keep only 0:01 to 0:04 of version 4 (times on the faster version).
+  const r5 = await alice.req('POST', `/api/companies/${co}/video/${up.id}/edit`, { from_version: v4.id, hand: { keep: [1, 4], summary: 'Kept 0:01 to 0:04' } });
+  assert.equal(r5.status, 200, JSON.stringify(r5.data));
+  await idle();
+  const v5 = (await alice.req('GET', `/api/companies/${co}/video/${up.id}`)).data.versions[0];
+  assert.equal(v5.status, 'done', v5.message);
+  assert.equal(v5.source, 'hand');
+  assert.ok(Math.abs(v5.duration - 3) < 0.3, String(v5.duration));
+  assert.equal(v5.finish.shape, 'vertical'); // kept from round 4
+  // The lines of a version, for editing by text.
+  const lines = await alice.req('GET', `/api/companies/${co}/video/${up.id}/versions/${v3.id}/lines`);
+  assert.ok(lines.data.lines.length > 0);
+  // An uploaded subtitle file gives the words when the server has no speech-to-text.
+  const tr = await alice.req('POST', `/api/companies/${co}/video/${up.id}/transcript`, { name: 'talk.srt', text: '1\n00:00:00,500 --> 00:00:02,500\nامیدوارم حالتان خوب باشه.\n\n2\n00:00:06,000 --> 00:00:08,500\nامیدوارم حالتان خوب باشه.\n' });
+  assert.equal(tr.status, 200, JSON.stringify(tr.data));
+  assert.equal(tr.data.analysis.segments, 2);
+  assert.equal((await vic.req('POST', `/api/companies/${co}/video/${up.id}/transcript`, { text: 'x' })).status, 403);
   // Not a video: refused and removed.
   const junk = await upload(alice, 'notes.mp4', Buffer.from('this is not a video at all'.repeat(10)));
   assert.equal(junk.status, 400);
