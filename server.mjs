@@ -18,6 +18,7 @@ import { handleServices, canvaCallback } from './lib/services.mjs';
 import { handleMarket, mediaBytes, addVideo, MAX_VIDEO } from './lib/market.mjs';
 import { handleMarketMessages } from './lib/marketmsg.mjs';
 import { photoBytes } from './lib/library.mjs';
+import { proConfig } from './lib/proedit.mjs';
 import { videoConfig, handleVideo, videoRaw, recoverVideoJobs } from './lib/videoedit.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
@@ -59,7 +60,8 @@ async function body(req, limit) {
 export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL, env: envIn = process.env } = {}) {
   const db = openDb(dbFile);
   // Mailbox tokens are encrypted with SD_SECRET_KEY; Gmail and Claude are only used when their keys are set.
-  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), canva: canvaConfig(envIn), photos: photoConfig(envIn), video: videoConfig(envIn, dbFile) };
+  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), canva: canvaConfig(envIn), photos: photoConfig(envIn), video: videoConfig(envIn, dbFile), pro: proConfig(envIn) };
+  env.video.pro = env.pro; env.video.secret = env.secret;
   recoverVideoJobs(db);
   const baseOf = (req) => (baseUrl ?? `http://${req.headers.host}`).replace(/\/$/, '');
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
