@@ -8,12 +8,13 @@ import { computeTotals } from './lib/money.mjs';
 import { gmailConfig } from './lib/gmail.mjs';
 import { aiConfig } from './lib/ai.mjs';
 import { imageConfig } from './lib/images.mjs';
+import { canvaConfig } from './lib/canva.mjs';
 import { photoConfig } from './lib/photos.mjs';
 import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
 import { handlePosts } from './lib/posts.mjs';
-import { handleServices } from './lib/services.mjs';
+import { handleServices, canvaCallback } from './lib/services.mjs';
 import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
@@ -55,7 +56,7 @@ async function body(req, limit) {
 export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL, env: envIn = process.env } = {}) {
   const db = openDb(dbFile);
   // Mailbox tokens are encrypted with SD_SECRET_KEY; Gmail and Claude are only used when their keys are set.
-  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), photos: photoConfig(envIn) };
+  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), canva: canvaConfig(envIn), photos: photoConfig(envIn) };
   const baseOf = (req) => (baseUrl ?? `http://${req.headers.host}`).replace(/\/$/, '');
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -92,6 +93,13 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       // Google returns here after the person allows access. The single-use state (stored server-side) ties it to them.
       const r = await oauthCallback(db, env, { base: baseOf(req), code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
       const to = r.companyId ? `/#/c/${r.companyId}/email?notice=${encodeURIComponent(r.message)}` : `/#/?notice=${encodeURIComponent(r.message)}`;
+      res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (path === '/oauth/canva/callback' && req.method === 'GET') {
+      // Canva returns here after the owner signs in and allows Social Desk.
+      const r = await canvaCallback(db, env, { base: baseOf(req), code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') });
+      const to = r.companyId ? `/#/c/${r.companyId}/connections?notice=${encodeURIComponent(r.message)}` : `/#/?notice=${encodeURIComponent(r.message)}`;
       res.writeHead(303, { Location: to, 'Cache-Control': 'no-store' });
       return res.end();
     }
@@ -258,7 +266,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       return res.end(Buffer.from(r.bytes));
     }
     if (sub.startsWith('/connections')) {
-      const r = await handleServices({ db, env, user, company, sub, method: req.method, json });
+      const r = await handleServices({ db, env, user, company, sub, method: req.method, json, base: baseOf(req) });
       if (r === undefined) throw new HttpError(404, 'Not found.');
       return send(200, r);
     }
