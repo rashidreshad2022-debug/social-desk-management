@@ -116,8 +116,8 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     // A phone video for a listing comes as the raw file, not JSON.
     const videoUpload = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/marketplace\/listings\/[0-9a-f-]{36}\/video$/.test(path);
     // A long video for Video Editing arrives in raw 32 MB pieces.
-    const videoChunk = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/video\/[0-9a-f-]{36}\/chunk$/.test(path);
-    const json = req.method === 'GET' || videoUpload || videoChunk ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/marketplace(\/|$)/.test(path) ? 6_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
+    const videoChunk = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/video\/[0-9a-f-]{36}\/(chunk|music)$/.test(path);
+    const json = req.method === 'GET' || videoUpload || videoChunk ? {} : await body(req, path.endsWith('/logo') || path.endsWith('/transcript') ? 8_000_000 : /\/marketplace(\/|$)/.test(path) ? 6_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
