@@ -148,7 +148,7 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, posts: viewPosts, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, posts: viewPosts, marketplace: viewMarketplace, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
@@ -1072,6 +1072,196 @@
     return box;
   }
 
+  // ---------- Marketplace: photos + price in, Claude writes the listing, approve, post on Facebook ----------
+  const FB_CREATE = 'https://www.facebook.com/marketplace/create/item';
+  const L_LABEL = { draft: 'Draft', approved: 'Approved — post it now', listed: 'On Marketplace', sold: 'Sold', cancelled: 'Cancelled' };
+  const L_BADGE = { draft: 'draft', approved: 'issued', listed: 'live', sold: 'paid', cancelled: 'planned' };
+  // A frame from a phone video, as a JPEG data URL, so Claude can see the item (null if the browser cannot play it).
+  function videoFrame(file, at) {
+    return new Promise((res) => {
+      const url = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      const done = (x) => { URL.revokeObjectURL(url); res(x); };
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+      const t = setTimeout(() => done(null), 8000);
+      v.onerror = () => { clearTimeout(t); done(null); };
+      v.onloadedmetadata = () => { v.currentTime = Math.min(Math.max(0.5, (v.duration || 1) * at), Math.max(0, (v.duration || 1) - 0.1)); };
+      v.onseeked = () => {
+        clearTimeout(t);
+        const k = Math.min(1, 1080 / Math.max(v.videoWidth || 1, v.videoHeight || 1));
+        const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+        if (!c.width || !c.height) { done(null); return; }
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        const d = c.toDataURL('image/jpeg', 0.7);
+        done(d.length < 520_000 ? d : c.toDataURL('image/jpeg', 0.5));
+      };
+    });
+  }
+  async function copyOut(text, btn) {
+    try { await navigator.clipboard.writeText(text); const t = btn.textContent; btn.textContent = '✓ Copied'; setTimeout(() => { btn.textContent = t; }, 1500); } catch { alert(text); }
+  }
+
+  async function viewMarketplace(ctx) {
+    const { company, main, r } = ctx;
+    const base = `/api/companies/${company.id}/marketplace`;
+    const link = (...p) => `#/c/${company.id}/marketplace${p.length ? `/${p.join('/')}` : ''}`;
+    const data = await api(base);
+    if (r.rest[0]) { await listingPage(ctx, data, await api(`${base}/listings/${r.rest[0]}`), base, link); return; }
+    add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Marketplace'),
+      h('p', { class: 'sub-title' }, 'Add photos or a video of the item and its price. Claude looks at the photos, reads the labels, judges the condition and writes the title, category and description. You check and approve it, then post it on Facebook Marketplace in about a minute.'))));
+    // Pickup location: set once, used for every listing until someone changes it.
+    const locBox = h('section', { class: 'card mk-loc' });
+    const drawLoc = (editing) => {
+      if (!data.location && !editing && data.can_write) { locBox.hidden = true; return; } // the new-listing form asks for it once
+      locBox.hidden = false;
+      if (data.location && !editing) {
+        locBox.replaceChildren(h('div', { class: 'row' }, h('span', { class: 'spacer' }, '📍 Pickup location: ', h('strong', {}, data.location)),
+          data.can_write ? h('button', { onclick: () => drawLoc(true) }, 'Change') : null));
+        return;
+      }
+      const inp = h('input', { id: 'mkloc', value: data.location, placeholder: 'e.g. Scarborough, Toronto, ON', autocomplete: 'address-level2' });
+      const save = h('button', { class: 'primary' }, 'Save location');
+      const o = h('div');
+      save.addEventListener('click', busy(save, async () => { try { data.location = (await api(`${base}/location`, { method: 'PUT', body: { location: inp.value } })).location; drawLoc(false); } catch (e) { o.replaceChildren(notice('error', e.message)); } }));
+      locBox.replaceChildren(h('label', { for: 'mkloc' }, data.location ? 'New pickup location (used for the next listings)' : '📍 Where do buyers pick up? Set it once; it is used for every listing until you change it.'),
+        h('div', { class: 'row' }, inp, data.can_write ? save : null, data.location ? h('button', { onclick: () => drawLoc(false) }, 'Keep it') : null), o);
+    };
+    drawLoc(false);
+    add(main, locBox);
+    if (data.can_write) add(main, newListingCard(data, base, link));
+    add(main, h('h2', {}, 'Your listings'));
+    if (!data.listings.length) { add(main, h('div', { class: 'card empty' }, 'No listings yet.')); return; }
+    add(main, h('ul', { class: 'mk-grid' }, data.listings.map((l) => {
+      const pic = l.media.find((x) => x.kind === 'photo');
+      return h('li', {}, h('a', { class: 'mk-card', href: link(l.id) },
+        pic ? h('img', { src: pic.url, alt: l.title, loading: 'lazy' }) : h('div', { class: 'mk-nopic' }, l.media.length ? '🎬' : '📷'),
+        h('strong', {}, l.title || 'Untitled item'), h('div', { class: 'row' }, h('span', { class: 'spacer' }, l.price ? `$${l.price}` : ''), h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status]))));
+    })));
+  }
+
+  function newListingCard(data, base, link) {
+    const picked = []; // { file, kind, url }
+    const files = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'st-file', id: 'mkfiles' });
+    const thumbs = h('div', { class: 'mk-thumbs' });
+    const drawThumbs = () => thumbs.replaceChildren(...picked.map((p, i) => h('div', { class: 'mk-thumb' },
+      p.kind === 'photo' ? h('img', { src: p.url, alt: `Photo ${i + 1}` }) : h('video', { src: p.url, muted: true, playsinline: true }),
+      h('button', { class: 'mk-x', 'aria-label': 'Remove', onclick: () => { URL.revokeObjectURL(p.url); picked.splice(i, 1); drawThumbs(); } }, '×'))));
+    const addBtn = h('button', { class: 'primary big', onclick: () => files.click() }, '📷 Add photos or a video');
+    files.addEventListener('change', () => {
+      for (const f of [...(files.files ?? [])]) {
+        const kind = /^video\//.test(f.type) || /\.(mov|mp4|webm)$/i.test(f.name) ? 'video' : 'photo';
+        if (picked.filter((p) => p.kind === kind).length >= (kind === 'photo' ? 10 : 2)) continue;
+        picked.push({ file: f, kind, url: URL.createObjectURL(f) });
+      }
+      files.value = ''; drawThumbs();
+    });
+    const price = h('input', { id: 'mkprice', inputmode: 'decimal', placeholder: '120', autocomplete: 'off' });
+    const note = h('textarea', { id: 'mknote', rows: 2, placeholder: 'Optional: anything the photos do not show (e.g. "works well, bought 2023, pickup only")' });
+    const loc = data.location ? null : h('input', { id: 'mknewloc', placeholder: 'e.g. Scarborough, Toronto, ON' });
+    const out = h('div');
+    const go = h('button', { class: 'primary big' }, '✨ Make the listing');
+    go.addEventListener('click', busy(go, async () => {
+      if (!picked.length) { out.replaceChildren(notice('info', 'Add at least one photo or video of the item.')); return; }
+      if (!price.value.trim()) { price.focus(); out.replaceChildren(notice('info', 'Write the price.')); return; }
+      const ST = window.SocialDeskStudio;
+      const photos = []; const frames = []; const bad = [];
+      out.replaceChildren(notice('info', 'Getting the photos ready…'));
+      for (const p of picked) {
+        if (p.kind === 'photo') {
+          try { photos.push(await ST.shrinkPhoto(p.file.type ? p.file : new File([p.file], p.file.name, { type: 'image/jpeg' }))); } catch { bad.push(p.file.name); }
+        } else {
+          for (const at of [0.2, 0.6]) { const f = await videoFrame(p.file, at); if (f) frames.push(f); }
+        }
+      }
+      if (bad.length) { out.replaceChildren(notice('error', `${bad.join(', ')}: this photo could not be opened here. On iPhone, choose Settings → Camera → Formats → Most Compatible, or send the photo as JPG.`)); return; }
+      const videos = picked.filter((p) => p.kind === 'video');
+      if (!photos.length && !frames.length) { out.replaceChildren(notice('error', 'This browser cannot open the video to look at it. Add one photo of the item too.')); return; }
+      out.replaceChildren(notice('info', data.ai_ready ? 'Claude is looking at the item and writing the listing…' : 'Saving…'));
+      try {
+        const l = await api(`${base}/listings`, { method: 'POST', body: { price: price.value, note: note.value, photos, frames, video_coming: videos.length > 0, ...(loc ? { location: loc.value } : {}) } });
+        for (const [i, v] of videos.entries()) {
+          out.replaceChildren(notice('info', `Uploading video ${i + 1} of ${videos.length}…`));
+          const res = await fetch(`${base}/listings/${l.id}/video`, { method: 'POST', headers: { 'Content-Type': v.file.type || 'video/quicktime', 'X-CSRF-Token': me.csrf, Accept: 'application/json' }, body: v.file, credentials: 'same-origin' });
+          if (!res.ok) { const j = await res.json().catch(() => ({})); alert(`The video was not kept: ${j.error ?? res.status}. The listing is saved.`); }
+        }
+        location.hash = link(l.id);
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    return h('section', { class: 'card compose' }, h('h2', {}, 'New listing'),
+      h('div', { class: 'row' }, addBtn, h('span', { class: 'hint' }, 'Photos from your phone or computer (JPG, PNG, iPhone photos) and up to 2 short videos. Take them in good light: the label, the front, the back and any marks.')),
+      files, thumbs,
+      h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'mkprice' }, 'Price (CAD) *'), price),
+        loc ? h('div', {}, h('label', { for: 'mknewloc' }, '📍 Pickup location * (asked once)'), loc) : null),
+      h('label', { for: 'mknote' }, 'Anything to add? (optional)'), note, micButton(note),
+      h('div', { class: 'row' }, go), out);
+  }
+
+  async function listingPage({ company, main }, data, l, base, link) {
+    const lb = `${base}/listings/${l.id}`;
+    const out = h('div');
+    const redraw = () => render();
+    const act = (label, fn, cls = '') => { const b = h('button', { class: cls }, label); b.addEventListener('click', busy(b, async () => { try { await fn(); redraw(); } catch (e) { out.replaceChildren(notice('error', e.message)); } })); return b; };
+    const editable = data.can_write && ['draft', 'approved', 'listed'].includes(l.status);
+    const F = {
+      title: h('input', { id: 'lt', value: l.title, maxlength: '100' }),
+      price: h('input', { id: 'lp', value: l.price, inputmode: 'decimal' }),
+      category: h('select', { id: 'lc' }, h('option', { value: '' }, 'Choose…'), data.categories.map((c) => h('option', { value: c, selected: l.category === c }, c))),
+      condition: h('select', { id: 'lo' }, h('option', { value: '' }, 'Choose…'), data.conditions.map((c) => h('option', { value: c, selected: l.condition === c }, c))),
+      brand: h('input', { id: 'lbr', value: l.brand }),
+      description: h('textarea', { id: 'ld', rows: 8, value: l.description }),
+      location: h('input', { id: 'll', value: l.location }),
+    };
+    if (!editable) Object.values(F).forEach((x) => { x.disabled = true; });
+    const save = act('Save changes', async () => { await api(lb, { method: 'PUT', body: { ...Object.fromEntries(Object.entries(F).map(([k, x]) => [k, x.value])), version: l.version } }); }, 'primary');
+    const photos = l.media.filter((m) => m.kind === 'photo');
+    const dlAll = h('button', {}, `⬇ Download ${photos.length > 1 ? `all ${photos.length} photos` : 'the photo'}`);
+    dlAll.addEventListener('click', busy(dlAll, async () => {
+      for (const [i, p] of photos.entries()) { const b = await (await fetch(p.url, { credentials: 'same-origin' })).blob(); await saveFile(`${(l.title || 'item').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40)}-${i + 1}.jpg`, b); await new Promise((ok) => setTimeout(ok, 300)); }
+    }));
+    const gallery = h('div', { class: 'mk-gallery' }, l.media.map((m) => h('figure', {},
+      m.kind === 'photo' ? h('img', { src: m.url, alt: l.title }) : h('video', { src: m.url, controls: true, playsinline: true }),
+      h('figcaption', { class: 'row' }, h('a', { href: m.url, download: '' }, 'Download'),
+        data.can_write && l.status === 'draft' ? act('Remove', async () => { await api(`${lb}/media/${m.id}`, { method: 'DELETE' }); }, 'ghost') : null))));
+    const copy = (label, text) => { const b = h('button', {}, label); b.addEventListener('click', () => copyOut(text, b)); return b; };
+    const fb = l.status === 'approved' && l.approved ? h('section', { class: 'card mk-fb' }, h('h2', {}, 'Post it on Facebook Marketplace'),
+      h('p', { class: 'hint' }, 'Facebook does not let outside apps post an ordinary seller’s item, so the last step is yours. Everything is ready: it takes about a minute.'),
+      h('ol', { class: 'steps' },
+        h('li', {}, dlAll, ' — the photos go to your phone or computer.'),
+        h('li', {}, h('a', { class: 'button-link primary', href: FB_CREATE, target: '_blank', rel: 'noopener' }, 'Open Facebook Marketplace → Create listing'), ' — add the photos there.'),
+        h('li', {}, 'Copy each part into Facebook: ', h('span', { class: 'row mk-copy' }, copy('Title', l.title), copy('Price', l.price), copy('Category', l.category), copy('Condition', l.condition), copy('Description', `${l.description}${l.brand ? `\n\nBrand: ${l.brand}` : ''}`), copy('Location', l.location))),
+        h('li', {}, 'Press Publish on Facebook, then come back and press “I listed it”.')),
+      h('div', { class: 'row' }, copy('Copy everything at once', l.copy), data.can_write ? act('✓ I listed it', async () => {
+        const url = prompt('Paste the link of your Facebook listing (optional):', '') ?? null;
+        if (url === null) return;
+        await api(`${lb}/listed`, { method: 'POST', body: { url: url.trim() } });
+      }, 'primary') : null)) : null;
+    add(main, h('a', { href: link() }, '← Marketplace'), h('h1', {}, `${l.title || 'Untitled item'} `, h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status])),
+      l.status === 'draft' ? notice('info', l.written_by === 'claude' ? 'Claude wrote this from the photos. Check it — especially brand, size and condition — then approve it.' : 'Write the title and description, then approve it.') : null,
+      l.checks.length && l.status === 'draft' ? h('div', { class: 'notice warn', role: 'note' }, h('strong', {}, 'Please check: '), h('ul', {}, l.checks.map((c) => h('li', {}, c)))) : null,
+      l.status === 'approved' && !l.approved ? notice('warn', 'This listing changed after it was approved. Approve it again.') : null,
+      l.status === 'listed' ? notice('ok', `On Facebook Marketplace since ${new Date(l.listed_at).toLocaleString('en-CA')}.`) : null,
+      l.listed_url ? h('p', {}, h('a', { href: l.listed_url, target: '_blank', rel: 'noopener' }, 'Open the listing on Facebook')) : null,
+      fb, out, gallery,
+      h('section', { class: 'card' }, h('div', { class: 'grid2' },
+        h('div', { class: 'full' }, h('label', { for: 'lt' }, 'Title'), F.title),
+        h('div', {}, h('label', { for: 'lp' }, 'Price (CAD)'), F.price), h('div', {}, h('label', { for: 'lbr' }, 'Brand'), F.brand),
+        h('div', {}, h('label', { for: 'lc' }, 'Category'), F.category), h('div', {}, h('label', { for: 'lo' }, 'Condition'), F.condition),
+        h('div', { class: 'full' }, h('label', { for: 'ld' }, 'Description'), F.description),
+        h('div', { class: 'full' }, h('label', { for: 'll' }, 'Pickup location'), F.location)),
+      editable ? h('div', { class: 'row' }, save, l.status !== 'draft' ? h('span', { class: 'hint' }, l.status === 'approved' ? 'Saving a change cancels the approval.' : 'Change it on Facebook too.') : null) : null),
+      data.can_write ? h('div', { class: 'row' },
+        l.status === 'draft' ? act('✓ Approve this exact listing', async () => { if (!confirm('Approve this exact listing? Any later change cancels the approval.')) throw new Error('Not approved.'); await api(`${lb}/approve`, { method: 'POST', body: { version: l.version } }); }, 'primary') : null,
+        l.status === 'draft' && data.ai_ready ? act('Ask Claude again', async () => { await api(`${lb}/again`, { method: 'POST', body: {} }); }) : null,
+        ['approved', 'listed'].includes(l.status) ? act('Mark sold', async () => { await api(`${lb}/sold`, { method: 'POST', body: {} }); }) : null,
+        !['sold', 'cancelled'].includes(l.status) ? act('Cancel listing', async () => { if (!confirm('Cancel this listing?')) throw new Error('Kept.'); await api(`${lb}/cancel`, { method: 'POST', body: {} }); }, 'danger') : null) : null,
+      ['approved', 'listed'].includes(l.status) ? h('section', { class: 'card' }, h('h2', {}, 'Answers for buyers'), [
+        `Hi! Yes, it is still available. When would you like to pick it up?`,
+        `Thanks for your offer. The price is $${l.price}. I can hold it for you until tomorrow.`,
+        `Pickup is in ${l.location}. Which day and time suits you?`,
+        'Sorry, it has been sold. Thank you for your interest!',
+      ].map((t) => h('div', { class: 'row tpl-row' }, h('span', { class: 'spacer' }, t), copy('Copy', t)))) : null);
+  }
+
   // ---------- Approvals: everything that waits for a person before it goes out ----------
   async function viewApprovals({ company, main }) {
     const base = `/api/companies/${company.id}/email`;
@@ -1089,7 +1279,6 @@
   const PLANNED = {
     website: ['Website Content Management', 'Connect Website, New Article and Website Inbox move here in Phase 2 (WordPress first, drafts only until each site is verified).'],
     posts: ['Posts & Scheduling', 'Campaign drafts and Buffer scheduling with per-channel status arrive in Phase 3.'],
-    marketplace: ['Marketplace', 'Listing drafts and buyer reply templates arrive in Phase 3. No automatic posting.'],
     video: ['Video Editing', 'Upload, cut-list review and background rendering arrive in Phase 3.'],
   };
   // ---------- Posts & Scheduling: caption, hashtags, poster and short video, plan, review, approve ----------

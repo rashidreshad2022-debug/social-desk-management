@@ -54,6 +54,10 @@ Open the printed link and choose a password. Then:
 | `SD_IMAGE_MODEL` | Optional image model (default `@cf/black-forest-labs/flux-1-schnell`, `gpt-image-1` or `gemini-2.5-flash-image`) | — |
 | `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |
 
+## Marketplace
+
+Sell an item with only photos and a price. On **Marketplace → New listing**, add photos (JPG, PNG or phone photos; the page converts and shrinks them) or up to 2 short phone videos (MP4, MOV or WebM, up to 50 MB, kept with the listing), type the price and press **Make the listing**. With `ANTHROPIC_API_KEY` set, Claude looks at the photos (and two frames from each video), reads the labels and tags, judges the condition from what is visible and writes the title, Facebook category, condition, brand and description; anything it could not read is listed under “Please check”. It never invents specifications. The pickup location is asked once and reused for every listing until someone changes it (Marketplace → Change). A person checks the listing and presses **Approve this exact listing**; any later change cancels the approval. The approved listing then shows **Post it on Facebook Marketplace**: download the photos, open Facebook's Create listing page, and copy each part (title, price, category, condition, description, location) with one click. Facebook does not let outside apps post an ordinary seller's items, so pressing Publish on Facebook is the seller's own step; afterwards “I listed it” records the link and “Mark sold” closes it. Photos and videos stay in this server's database and are sent only to Claude (photos and video frames) when it is switched on.
+
 ## Team Work Center
 
 - **Quick Assign:** type or say one sentence, e.g. "Sara: call Atlas Travel about the invoice by Friday, urgent" or in Dari "Omid باید پرده‌ها را تا پنجشنبه نصب کند فوری". Social Desk fills in the person, task, due date and priority; nothing is saved until *Assign task*.
