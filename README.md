@@ -48,6 +48,7 @@ Open the printed link and choose a password. Then:
 | `ANTHROPIC_API_KEY` | Optional. Claude writes reply drafts and "Write with AI" emails. Without it, editable templates are used | off |
 | `PEXELS_API_KEY` | Optional, free (pexels.com/api). Real photos that match each post for posters and reels; the photographer is credited under the poster | off |
 | `SD_IMAGE_PROVIDER`, `SD_IMAGE_API_KEY` | Optional. Makes new real-looking photos (or cartoons) for posters and reels from Claude's description. Recommended: `cloudflare` with a Cloudflare API token that may use Workers AI, plus `SD_CF_ACCOUNT_ID`; it runs the open FLUX.1 [schnell] model, paid by whoever runs Social Desk, so customers need no subscription. `openai` and `google` also work | off |
+| (Connections page) | Each company can instead connect its **own** Cloudflare account on Connections → Picture service (Account ID + an API token from the “Workers AI” template). The token is stored encrypted with `SD_SECRET_KEY`, so each copy of Social Desk keeps its own key and needs nothing from anyone else. A company connection is used before the server setting | — |
 | `SD_CF_ACCOUNT_ID` | Cloudflare account id (32 characters), for `SD_IMAGE_PROVIDER=cloudflare` | — |
 | `SD_IMAGE_MODEL` | Optional image model (default `@cf/black-forest-labs/flux-1-schnell`, `gpt-image-1` or `gemini-2.5-flash-image`) | — |
 | `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |

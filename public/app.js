@@ -991,10 +991,51 @@
         h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'mbl' }, 'Name it'), label), h('div', {}, h('label', { for: 'mbh' }, 'Gmail address'), hint)), co,
         h('div', { class: 'row' }, connect, h('span', { class: 'hint' }, 'Google asks you to allow access. Social Desk reads, drafts and sends only when you press Send. You can disconnect at any time.')))
         : h('p', { class: 'hint' }, 'Only an owner or admin connects mailboxes.')));
+    add(main, await pictureCard(company, isAdmin));
     add(main, h('section', { class: 'card' }, h('h2', {}, 'Other connections'), h('ul', { class: 'links' },
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'Claude AI (drafting)'), h('div', { class: 'hint' }, st.ai_ready ? 'On: reply drafts and Write with AI use Claude.' : 'Off: drafts use templates. The server owner adds an Anthropic API key to switch it on.')), h('span', { class: `badge ${st.ai_ready ? 'live' : 'planned'}` }, st.ai_ready ? 'On' : 'Off')),
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'Buffer (social posts)'), h('div', { class: 'hint' }, 'Arrives with Posts & Scheduling.')), h('span', { class: 'badge planned' }, 'Planned · Phase 3')),
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'WordPress website'), h('div', { class: 'hint' }, 'Arrives with Website Content.')), h('span', { class: 'badge planned' }, 'Planned · Phase 2')))));
+  }
+
+  // Picture service: real-looking photos for posts from FLUX on the company's own (free) Cloudflare account.
+  async function pictureCard(company, isAdmin) {
+    const base = `/api/companies/${company.id}/connections`;
+    const st = (await api(base)).picture;
+    const out = h('div');
+    const box = h('section', { class: 'card', id: 'picture-service' });
+    const badge = h('span', { class: `badge ${st.ready ? 'live' : 'planned'}` }, st.ready ? 'On' : 'Off');
+    const head = h('div', { class: 'row' }, h('h2', { class: 'spacer' }, 'Picture service (real-looking photos)'), badge);
+    const about = h('p', { class: 'hint' }, 'Claude writes what the picture should show; FLUX (a free, open picture model) makes a real-looking photo of it for your poster, reel or article. It runs on your own Cloudflare account, which has a free daily allowance. Only the picture description is sent, never your caption or customer data.');
+    const state = st.connected ? h('p', {}, `Connected: Cloudflare account ${st.account_hint}, since ${when(st.connected_at)}.`) : st.from_server ? h('p', {}, 'On: the server owner has set up a picture service for everyone on this server.') : h('p', {}, 'Not connected yet.');
+    const testBtn = h('button', {}, 'Make a test picture');
+    testBtn.addEventListener('click', busy(testBtn, async () => {
+      out.replaceChildren(notice('info', 'Making a test picture… this can take up to a minute.'));
+      try { const r = await api(`${base}/picture/test`, { method: 'POST', body: {} }); out.replaceChildren(notice('ok', 'It works. This picture was just made by your picture service:'), h('img', { src: r.data, alt: 'Test picture made by the picture service', class: 'pic-test' })); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    const disc = h('button', { class: 'danger' }, 'Disconnect');
+    disc.addEventListener('click', busy(disc, async () => { if (!confirm('Disconnect the picture service? Social Desk forgets the Cloudflare key. Your Cloudflare account is not changed.')) return; await api(`${base}/picture`, { method: 'DELETE' }); render(); }));
+    const acc = h('input', { id: 'cfacc', autocomplete: 'off', spellcheck: 'false', placeholder: '32 letters and numbers' });
+    const tok = h('input', { id: 'cftok', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the API token' });
+    const saveBtn = h('button', { class: 'primary' }, st.connected ? 'Replace the key' : 'Connect');
+    saveBtn.addEventListener('click', busy(saveBtn, async () => {
+      try { await api(`${base}/picture`, { method: 'PUT', body: { account_id: acc.value, token: tok.value } }); tok.value = ''; render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    const steps = h('ol', { class: 'steps' },
+      h('li', {}, 'Make a free account at cloudflare.com (or sign in).'),
+      h('li', {}, 'Copy your Account ID: on the Cloudflare dashboard, open “Workers AI” (or the account home); the Account ID is shown on the right.'),
+      h('li', {}, 'Make an API token: My Profile → API Tokens → Create Token → use the “Workers AI” template → Create. Copy the token (Cloudflare shows it once).'),
+      h('li', {}, 'Paste both here and press Connect, then “Make a test picture”.'));
+    box.append(head, about, state,
+      isAdmin ? h('div', {},
+        !st.can_store ? notice('warn', 'This server cannot store keys yet: the server owner sets SD_SECRET_KEY (see README).') : null,
+        st.ready ? h('div', { class: 'row' }, testBtn, st.connected ? disc : null) : null,
+        h('details', { open: !st.ready }, h('summary', {}, st.connected ? 'Change the Cloudflare key' : 'Connect your Cloudflare account (about 5 minutes)'), steps,
+          h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'cfacc' }, 'Account ID'), acc), h('div', {}, h('label', { for: 'cftok' }, 'API token'), tok)),
+          h('div', { class: 'row' }, saveBtn, h('span', { class: 'hint' }, 'The token is stored encrypted and never shown again. Pictures are paid by your Cloudflare account after its free daily allowance.'))),
+        out)
+        : h('p', { class: 'hint' }, 'Only an owner or admin connects the picture service.'));
+    return box;
   }
 
   // ---------- Approvals: everything that waits for a person before it goes out ----------
