@@ -334,3 +334,7 @@ pre.caption { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; mar
 .mk-k-offer, .mk-k-pickup, .mk-k-address, .mk-k-phone { background: var(--warn-soft); color: var(--warn); }
 .mk-publish .big { font-size: 1.1em; padding: 12px 22px; }
 ul.plain { list-style: none; padding: 0; }
+
+.mk-more { gap: 10px; margin: 6px 0 10px; align-items: center; }
+.mk-more label.button-link { display: inline-block; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 9px 16px; cursor: pointer; font-weight: 600; }
+span.label { display: block; font-size: .9em; margin-bottom: 4px; }

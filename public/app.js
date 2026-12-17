@@ -1137,7 +1137,7 @@
       const pic = l.media.find((x) => x.kind === 'photo');
       return h('li', {}, h('a', { class: 'mk-card', href: link(l.id) },
         pic ? h('img', { src: pic.url, alt: l.title, loading: 'lazy' }) : h('div', { class: 'mk-nopic' }, l.media.length ? '🎬' : '📷'),
-        h('strong', {}, l.title || 'Untitled item'), h('div', { class: 'row' }, h('span', { class: 'spacer' }, l.price ? `$${l.price}` : ''), h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status]))));
+        h('strong', {}, l.title || 'Untitled item'), h('div', { class: 'row' }, h('span', { class: 'spacer' }, l.price ? `$${l.price}` : ''), h('span', { class: `badge ${L_BADGE[l.status]}` }, l.pending ? 'Pending' : L_LABEL[l.status]))));
     })));
   }
 
@@ -1165,12 +1165,24 @@
   function newListingCard(data, base, link) {
     const picked = []; // { file, kind, url, data? (photo JPEG), frames? (video) }
     const files = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'mk-file', id: 'mkfiles' });
+    const morePhoto = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'mk-file', id: 'mkfiles_p' });
+    const moreVideo = h('input', { type: 'file', accept: 'video/*', class: 'mk-file', id: 'mkfiles_v' });
+    const count = h('span', { class: 'hint' });
+    const moreRow = h('div', { class: 'row mk-more', hidden: true },
+      h('label', { for: 'mkfiles_p', class: 'button-link', role: 'button', tabindex: '0' }, '➕ Next photo'), morePhoto,
+      h('label', { for: 'mkfiles_v', class: 'button-link', role: 'button', tabindex: '0' }, '🎬 Next video'), moreVideo, count);
     const thumbs = h('div', { class: 'mk-thumbs' });
     const out = h('div', { role: 'status' });
     const tip = h('div', { role: 'status' });
-    const drawThumbs = () => thumbs.replaceChildren(...picked.map((p, i) => h('div', { class: 'mk-thumb' },
+    const drawThumbs = () => { drawCount(); thumbs.replaceChildren(...picked.map((p, i) => h('div', { class: 'mk-thumb' },
       p.kind === 'photo' ? h('img', { src: p.url, alt: `Photo ${i + 1}` }) : h('video', { src: p.url, muted: true, playsinline: true }),
-      h('button', { class: 'mk-x', 'aria-label': 'Remove', onclick: () => { URL.revokeObjectURL(p.url); picked.splice(i, 1); drawThumbs(); } }, '×'))));
+      h('button', { class: 'mk-x', 'aria-label': 'Remove', onclick: () => { URL.revokeObjectURL(p.url); picked.splice(i, 1); drawThumbs(); } }, '×')))); };
+    function drawCount() {
+      const ph = picked.filter((p) => p.kind === 'photo').length;
+      const vi = picked.length - ph;
+      moreRow.hidden = !picked.length;
+      count.textContent = `${ph} of 10 photos · ${vi} of 2 videos`;
+    }
     const addBtn = h('label', { for: 'mkfiles', class: 'mk-pick', role: 'button', tabindex: '0' }, '📷 Add photos or a video');
     addBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); files.click(); } });
     const price = h('input', { id: 'mkprice', inputmode: 'decimal', placeholder: 'e.g. 120', autocomplete: 'off' });
@@ -1178,9 +1190,9 @@
     let working = false;
     let preparing = 0;
     const validPrice = () => /^\$?\d{1,7}(\.\d{1,2})?$/.test(price.value.trim());
-    files.addEventListener('change', async () => {
-      const list = [...(files.files ?? [])];
-      files.value = '';
+    const onPick = async (input) => {
+      const list = [...(input.files ?? [])];
+      input.value = '';
       const bad = [];
       preparing += 1;
       out.replaceChildren(notice('info', 'Adding…'));
@@ -1200,7 +1212,8 @@
       preparing -= 1;
       out.replaceChildren(bad.length ? notice('error', h('div', {}, 'Not added:', h('ul', {}, bad.map((b) => h('li', {}, b))))) : '');
       maybe();
-    });
+    };
+    for (const input of [files, morePhoto, moreVideo]) input.addEventListener('change', () => onPick(input));
     async function make() {
       if (working) return;
       const photos = picked.filter((p) => p.kind === 'photo').map((p) => p.data);
@@ -1224,8 +1237,11 @@
       if (!validPrice()) { tip.replaceChildren(notice('info', price.value.trim() ? 'Price: digits only, e.g. 120 or 120.50.' : '💲 Now write the price. Claude starts as soon as it is there.')); return; }
       if (loc && !loc.value.trim()) { tip.replaceChildren(notice('info', '📍 Write your pickup location once (it is kept for the next listings).')); return; }
       tip.replaceChildren();
-      make();
+      clearTimeout(startTimer);
+      tip.replaceChildren(notice('info', '✨ Claude starts in a few seconds. Add more photos now with “➕ Next photo” if you have them.'));
+      startTimer = setTimeout(() => { tip.replaceChildren(); make(); }, 6000);
     }
+    let startTimer = null;
     let timer = null;
     for (const el of [price, loc].filter(Boolean)) {
       el.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(maybe, 1000); });
@@ -1235,7 +1251,7 @@
       h('p', { class: 'hint' }, 'Add photos (any photo from your phone or computer) or a short video, and write the price. Claude then writes the title, category, condition and description by itself.'),
       h('div', { class: 'mk-top' }, h('div', {}, addBtn, files), h('div', { class: 'mk-price' }, h('label', { for: 'mkprice' }, '💲 Price (CAD)'), price),
         loc ? h('div', { class: 'mk-price' }, h('label', { for: 'mknewloc' }, '📍 Pickup location (asked once)'), loc) : null),
-      thumbs, out, tip);
+      thumbs, moreRow, out, tip);
   }
 
   // ---------- Marketplace: buyer messages, answered by Claude; the seller decides discounts, pickups, address, phone ----------
@@ -1317,9 +1333,18 @@
       brand: h('input', { id: 'lbr', value: l.brand }),
       description: h('textarea', { id: 'ld', rows: 8, value: l.description }),
       location: h('input', { id: 'll', value: l.location }),
+      tags: h('input', { id: 'ltg', value: l.tags.join(', '), placeholder: 'drill, dewalt, cordless, 20v' }),
+      availability: h('select', { id: 'lav' }, h('option', { value: 'single', selected: l.availability === 'single' }, 'List as single item'), h('option', { value: 'in_stock', selected: l.availability === 'in_stock' }, 'List as in stock')),
+      quantity: h('input', { id: 'lq', value: l.quantity, inputmode: 'numeric' }),
+      sku: h('input', { id: 'lsku', value: l.sku, placeholder: 'optional' }),
     };
+    const MEET = { public: 'Public meetup', pickup: 'Door pickup', dropoff: 'Door drop-off' };
+    const meet = Object.fromEntries(Object.keys(MEET).map((k) => [k, h('input', { type: 'checkbox', id: `lm_${k}`, checked: l.meetup.includes(k) })]));
+    const hideFr = h('input', { type: 'checkbox', id: 'lhf', checked: l.hide_friends });
+    if (!editable) [...Object.values(meet), hideFr].forEach((x) => { x.disabled = true; });
     if (!editable) Object.values(F).forEach((x) => { x.disabled = true; });
-    const save = act('Save changes', async () => { await api(lb, { method: 'PUT', body: { ...Object.fromEntries(Object.entries(F).map(([k, x]) => [k, x.value])), version: l.version } }); }, 'primary');
+    const save = act('Save changes', async () => { await api(lb, { method: 'PUT', body: { ...Object.fromEntries(Object.entries(F).map(([k, x]) => [k, x.value])),
+      meetup: Object.entries(meet).filter(([, c]) => c.checked).map(([k]) => k), hide_friends: hideFr.checked, version: l.version } }); }, 'primary');
     const photos = l.media.filter((m) => m.kind === 'photo');
     const dlAll = h('button', {}, `⬇ Download ${photos.length > 1 ? `all ${photos.length} photos` : 'the photo'}`);
     dlAll.addEventListener('click', busy(dlAll, async () => {
@@ -1335,7 +1360,9 @@
       h('ol', { class: 'steps' },
         h('li', {}, dlAll, ' — the photos go to your phone or computer.'),
         h('li', {}, h('a', { class: 'button-link primary', href: FB_CREATE, target: '_blank', rel: 'noopener' }, 'Open Facebook Marketplace → Create listing'), ' — add the photos there.'),
-        h('li', {}, 'Copy each part into Facebook: ', h('span', { class: 'row mk-copy' }, copy('Title', l.title), copy('Price', l.price), copy('Category', l.category), copy('Condition', l.condition), copy('Description', `${l.description}${l.brand ? `\n\nBrand: ${l.brand}` : ''}`), copy('Location', l.location))),
+        h('li', {}, 'Copy each part into Facebook: ', h('span', { class: 'row mk-copy' }, copy('Title', l.title), copy('Price', l.price), copy('Category', l.category), copy('Condition', l.condition), copy('Description', `${l.description}${l.brand ? `\n\nBrand: ${l.brand}` : ''}`), l.tags.length ? copy('Product tags', l.tags.join(', ')) : null, l.sku ? copy('SKU', l.sku) : null, copy('Location', l.location))),
+        h('li', {}, 'On Facebook also set: ', h('strong', {}, l.availability === 'in_stock' ? `List as in stock (quantity ${l.quantity})` : 'List as single item'),
+          l.meetup.length ? ` · Meetup: ${l.meetup.map((k) => MEET[k]).join(', ')}` : '', l.hide_friends ? ' · Hide from friends: on' : ''),
         h('li', {}, 'Press Publish on Facebook, then come back and press “I listed it”.')),
       h('div', { class: 'row' }, copy('Copy everything at once', l.copy), data.can_write ? act('✓ I listed it', async () => {
         const url = prompt('Paste the link of your Facebook listing (optional):', '') ?? null;
@@ -1351,7 +1378,8 @@
       l.status === 'approved' && l.approved ? act('🚀 Publish to Marketplace', async () => { await api(`${lb}/publish`, { method: 'POST', body: {} }); }, 'primary big') : null,
       pub && l.status === 'approved' ? notice('warn', `Publish requested ${new Date(pub.requested_at).toLocaleString('en-CA')} · Status: waiting for the Facebook connection. ${data.facebook?.note ?? ''} Use the shortcut below to post it now.`)
         : l.status === 'approved' ? h('p', { class: 'hint' }, data.facebook?.marketplace ? 'Posts the approved listing on Facebook Marketplace.' : 'Facebook is not connected yet: pressing it records the request, and the shortcut below posts it in about a minute.') : null) : null;
-    add(main, h('a', { href: link() }, '← Marketplace'), h('h1', {}, `${l.title || 'Untitled item'} `, h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status])),
+    add(main, h('a', { href: link() }, '← Marketplace'), h('h1', {}, `${l.title || 'Untitled item'} `, h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status]), l.pending ? h('span', { class: 'badge overdue' }, ' Pending') : null),
+      l.pending ? notice('info', 'Pending: a buyer agreed to buy it. On Facebook choose “Mark as pending” too; it stays listed until you mark it sold or available again.') : null,
       l.status === 'draft' ? notice('info', l.written_by === 'claude' ? 'Claude wrote this from the photos. Check it — especially brand, size and condition — then approve it.' : 'Write the title and description, then approve it.') : null,
       l.checks.length && l.status === 'draft' ? h('div', { class: 'notice warn', role: 'note' }, h('strong', {}, 'Please check: '), h('ul', {}, l.checks.map((c) => h('li', {}, c)))) : null,
       l.status === 'approved' && !l.approved ? notice('warn', 'This listing changed after it was approved. Approve it again.') : null,
@@ -1363,12 +1391,18 @@
         h('div', {}, h('label', { for: 'lp' }, 'Price (CAD)'), F.price), h('div', {}, h('label', { for: 'lbr' }, 'Brand'), F.brand),
         h('div', {}, h('label', { for: 'lc' }, 'Category'), F.category), h('div', {}, h('label', { for: 'lo' }, 'Condition'), F.condition),
         h('div', { class: 'full' }, h('label', { for: 'ld' }, 'Description'), F.description),
-        h('div', { class: 'full' }, h('label', { for: 'll' }, 'Pickup location'), F.location)),
+        h('div', { class: 'full' }, h('label', { for: 'll' }, 'Pickup location'), F.location),
+        h('div', { class: 'full' }, h('label', { for: 'ltg' }, 'Product tags (up to 20, comma between; Claude suggests them)'), F.tags),
+        h('div', {}, h('label', { for: 'lav' }, 'Availability'), F.availability), h('div', {}, h('label', { for: 'lq' }, 'Quantity (for “in stock”)'), F.quantity),
+        h('div', {}, h('span', { class: 'label' }, 'Meetup preferences'), h('div', { class: 'row' }, Object.entries(MEET).map(([k, t]) => h('label', { class: 'row', for: `lm_${k}` }, meet[k], t)))),
+        h('div', {}, h('label', { for: 'lsku' }, 'SKU (optional)'), F.sku),
+        h('div', { class: 'full' }, h('label', { class: 'row', for: 'lhf' }, hideFr, 'Hide from friends (your Facebook friends do not see this listing)'))),
       editable ? h('div', { class: 'row' }, save, l.status !== 'draft' ? h('span', { class: 'hint' }, l.status === 'approved' ? 'Saving a change cancels the approval.' : 'Change it on Facebook too.') : null) : null),
       publishCard, fb,
       data.can_write ? h('div', { class: 'row' },
         l.status === 'draft' ? act('✓ Approve this exact listing', async () => { if (!confirm('Approve this exact listing? Any later change cancels the approval.')) throw new Error('Not approved.'); await api(`${lb}/approve`, { method: 'POST', body: { version: l.version } }); }, 'primary') : null,
         l.status === 'draft' && data.ai_ready ? act('Ask Claude again', async () => { await api(`${lb}/again`, { method: 'POST', body: {} }); }) : null,
+        ['approved', 'listed'].includes(l.status) ? act(l.pending ? 'Mark available again' : 'Mark pending', async () => { await api(`${lb}/pending`, { method: 'POST', body: { pending: !l.pending } }); }) : null,
         ['approved', 'listed'].includes(l.status) ? act('Mark sold', async () => { await api(`${lb}/sold`, { method: 'POST', body: {} }); }) : null,
         !['sold', 'cancelled'].includes(l.status) ? act('Cancel listing', async () => { if (!confirm('Cancel this listing?')) throw new Error('Kept.'); await api(`${lb}/cancel`, { method: 'POST', body: {} }); }, 'danger') : null) : null,
       ['approved', 'listed'].includes(l.status) ? h('section', { class: 'card' }, h('h2', {}, 'Answers for buyers'), [

@@ -166,3 +166,27 @@ test('Word rules (no Claude) sort the common buyer questions', () => {
   assert.equal(ruleReply(l, 'Is this still available?').kind, 'basic');
   assert.match(ruleReply({ status: 'sold' }, 'Is this still available?').reply, /sold/);
 });
+
+test('Facebook item fields: tags from Claude, availability, meetup, hide from friends, SKU, pending', async () => {
+  const m = `/api/companies/${co}/marketplace`;
+  const L = (await alice.req('POST', `${m}/listings`, { price: '60', photos: [JPEG] })).data;
+  assert.deepEqual([L.availability, L.quantity, L.meetup, L.hide_friends, L.sku, L.pending], ['single', '1', [], false, '', false]);
+  assert.equal((await alice.req('PUT', `${m}/listings/${L.id}`, { quantity: '0', version: L.version })).status, 400);
+  const tags = Array.from({ length: 25 }, (_, i) => `#Tag${i}`).join(', ');
+  const u = (await alice.req('PUT', `${m}/listings/${L.id}`, { tags, availability: 'in_stock', quantity: '3', meetup: ['public', 'dropoff', 'teleport'], hide_friends: true, sku: 'DW-20V', version: L.version })).data;
+  assert.equal(u.tags.length, 20);
+  assert.equal(u.tags[0], 'tag0');
+  assert.deepEqual([u.availability, u.quantity, u.meetup, u.hide_friends, u.sku], ['in_stock', '3', ['public', 'dropoff'], true, 'DW-20V']);
+  assert.equal((await alice.req('POST', `${m}/listings/${L.id}/pending`, {})).status, 409); // not listed yet
+  const ap = (await alice.req('POST', `${m}/listings/${L.id}/approve`, { version: u.version })).data;
+  assert.equal(ap.approved, true);
+  // Pending is a sale state: the approval stays.
+  const pd = (await alice.req('POST', `${m}/listings/${L.id}/pending`, {})).data;
+  assert.equal(pd.pending, true);
+  assert.equal(pd.approved, true);
+  assert.equal((await alice.req('POST', `${m}/listings/${L.id}/pending`, { pending: false })).data.pending, false);
+  // Changing a Facebook field after approval cancels the approval.
+  const cur = (await alice.req('GET', `${m}/listings/${L.id}`)).data;
+  const ch = (await alice.req('PUT', `${m}/listings/${L.id}`, { hide_friends: false, version: cur.version })).data;
+  assert.equal(ch.status, 'draft');
+});
