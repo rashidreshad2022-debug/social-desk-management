@@ -959,11 +959,35 @@
   }
 
   // ---------- Connections ----------
+  // What to connect for each feature, so a new owner knows exactly what to set up for 100% use.
+  function setupChecklist(st, conn) {
+    const yes = (ok) => h('span', { class: `badge ${ok ? 'live' : 'planned'}` }, ok ? '✓ Connected' : 'Not connected yet');
+    const rows = [
+      ['Email Desk', 'Gmail', 'Needed', st.gmail_ready && (st.mailboxes?.length > 0), 'Read the inbox, sort it, and reply with drafts you approve. Connect each mailbox below with Google.'],
+      ['AI drafting (all features)', 'Claude AI (Anthropic key)', 'Needed', st.ai_ready, 'Writes the replies, captions, articles and video plans. The server owner adds an Anthropic API key (see README). Without it, simple templates are used.'],
+      ['Posts, Marketplace, Photo library (photos & short videos)', 'Canva', 'Recommended', conn.canva?.connected, 'Makes real-looking photos and 10-second videos in your own Canva account (free plan works).'],
+      ['Photos (another way)', 'Picture service (Cloudflare FLUX)', 'Optional', conn.picture?.ready, 'A free picture model on your own Cloudflare account. An alternative to Canva for photos.'],
+      ['Video Editing (automatic)', 'Auphonic and/or Descript', 'Optional', conn.video?.auphonic?.connected || conn.video?.descript?.connected, 'Auphonic edits any language (Persian, Dari, Pashto too); Descript edits English videos. Without one, the video is edited on this server.'],
+      ['Posts & Scheduling (publishing)', 'Buffer', 'Coming (Phase 3)', false, 'Will queue approved posts to Facebook, Instagram, LinkedIn. Not built yet.'],
+      ['Website Content (publishing)', 'WordPress', 'Coming (Phase 2)', false, 'Will publish approved articles to your WordPress site. Not built yet.'],
+    ];
+    return h('section', { class: 'card' },
+      h('h2', {}, 'What to connect'),
+      h('p', { class: 'hint' }, 'The list a new owner follows to use every feature. Billing, Team Work Center, Marketplace listings (you post them on Facebook yourself), Approvals and Activity need no connector. The server owner sets SD_SECRET_KEY once (see README) so your keys can be stored safely.'),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Feature'), h('th', {}, 'Connect'), h('th', {}, 'Need'), h('th', {}, 'State'))),
+        h('tbody', {}, rows.map(([feat, connName, need, ok, why]) => h('tr', {},
+          h('td', {}, h('strong', {}, feat), h('div', { class: 'hint' }, why)),
+          h('td', {}, connName), h('td', {}, need),
+          h('td', {}, need.startsWith('Coming') ? h('span', { class: 'badge planned' }, 'Planned') : yes(ok)))))));
+  }
+
   async function viewConnections({ company, main, r }) {
     const st = await api(`/api/companies/${company.id}/email`);
+    const conn = await api(`/api/companies/${company.id}/connections`);
     const isAdmin = isAdminRole(company);
     add(main, h('h1', {}, 'Connections'), h('p', { class: 'sub-title' }, 'Your own accounts, connected by you. Choose how many mailboxes: one, two or ten. Each one is shown separately in Email Desk.'));
     if (r.query.get('notice')) add(main, notice('info', r.query.get('notice')));
+    add(main, setupChecklist(st, conn));
     const rows = st.mailboxes.map((m) => {
       const lbl = h('input', { value: m.label, 'aria-label': `Name for ${m.address}`, disabled: !isAdmin });
       const o = h('div');
