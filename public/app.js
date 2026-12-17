@@ -1106,6 +1106,7 @@
     const base = `/api/companies/${company.id}/marketplace`;
     const link = (...p) => `#/c/${company.id}/marketplace${p.length ? `/${p.join('/')}` : ''}`;
     const data = await api(base);
+    if (r.rest[0] === 'messages') { await messagesPage(ctx, base, link); return; }
     if (r.rest[0]) { await listingPage(ctx, data, await api(`${base}/listings/${r.rest[0]}`), base, link); return; }
     add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Marketplace'),
       h('p', { class: 'sub-title' }, 'Add photos or a video of the item and its price. Claude looks at the photos, reads the labels, judges the condition and writes the title, category and description. You check and approve it, then post it on Facebook Marketplace in about a minute.'))));
@@ -1127,7 +1128,8 @@
         h('div', { class: 'row' }, inp, data.can_write ? save : null, data.location ? h('button', { onclick: () => drawLoc(false) }, 'Keep it') : null), o);
     };
     drawLoc(false);
-    add(main, locBox);
+    add(main, data.waiting ? h('a', { class: 'notice warn mk-alert', href: link('messages') }, `🔔 ${data.waiting} buyer message${data.waiting === 1 ? ' needs' : 's need'} your answer (discount, pickup time, address or phone). Open →`) : null,
+      h('div', { class: 'row' }, h('a', { class: 'button-link', href: link('messages') }, `💬 Buyer messages${data.waiting ? ` (${data.waiting})` : ''}`)), locBox);
     if (data.can_write) add(main, newListingCard(data, base, link));
     add(main, h('h2', {}, 'Your listings'));
     if (!data.listings.length) { add(main, h('div', { class: 'card empty' }, 'No listings yet.')); return; }
@@ -1236,6 +1238,71 @@
       thumbs, out, tip);
   }
 
+  // ---------- Marketplace: buyer messages, answered by Claude; the seller decides discounts, pickups, address, phone ----------
+  const KIND_LABEL = { basic: 'Simple question', offer: 'Discount / offer', pickup: 'Pickup time', address: 'Exact address', phone: 'Phone number', other: 'Question' };
+  async function messagesPage({ company, main }, base, link) {
+    const d = await api(`${base}/messages`);
+    const out = h('div');
+    const act = (label, fn, cls = '') => { const b = h('button', { class: cls }, label); b.addEventListener('click', busy(b, async () => { try { await fn(); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); } })); return b; };
+    const copy = (label, text) => { const b = h('button', {}, label); b.addEventListener('click', () => copyOut(text, b)); return b; };
+    const flat = d.threads.flatMap((t) => t.messages.map((m, i) => ({ t, m, asked: [...t.messages.slice(0, i)].reverse().find((x) => x.dir === 'in') })));
+    const needs = flat.filter((x) => x.m.status === 'needs_seller');
+    const ready = flat.filter((x) => x.m.status === 'ready');
+    const when = (iso) => new Date(iso).toLocaleString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+    const auto = h('input', { type: 'checkbox', id: 'mkauto', checked: d.auto_basic, disabled: !d.can_write });
+    auto.addEventListener('change', async () => { try { await api(`${base}/auto`, { method: 'PUT', body: { on: auto.checked } }); render(); } catch (e) { auto.checked = !auto.checked; out.replaceChildren(notice('error', e.message)); } });
+
+    const needCard = (x) => {
+      const ta = h('textarea', { rows: 3, value: x.m.text, 'aria-label': 'Reply' });
+      const at = x.m.kind === 'pickup' ? h('input', { type: 'datetime-local', 'aria-label': 'Pickup date and time' }) : null;
+      const extra = x.m.kind === 'offer' && x.m.offer ? `Buyer offers ${x.m.offer} (your price $${x.t.listing?.price ?? '?'}).` : x.m.kind === 'pickup' && x.m.pickup_hint ? `Buyer asks for: ${x.m.pickup_hint}.` : x.m.kind === 'address' ? 'Write the exact address in place of [EXACT ADDRESS] if you agree.' : x.m.kind === 'phone' ? 'Write your number in place of [PHONE] if you agree, or answer that you prefer Messenger.' : '';
+      return h('li', { class: 'card mk-msg' },
+        h('div', { class: 'row' }, h('strong', { class: 'spacer' }, `${x.t.buyer} · ${x.t.listing?.title ?? 'listing'}`), h('span', { class: `chip mk-k-${x.m.kind}` }, KIND_LABEL[x.m.kind] ?? 'Question')),
+        x.asked ? h('blockquote', { class: 'mk-quote' }, x.asked.text) : null,
+        h('p', {}, h('strong', {}, '🔔 '), x.m.summary || 'The buyer needs your answer.', extra ? ` ${extra}` : ''),
+        h('label', {}, 'Reply (change it if you like):'), ta,
+        at ? h('div', {}, h('label', {}, '📅 Pickup date and time (goes on your pickup schedule when you approve)'), at) : null,
+        d.can_write ? h('div', { class: 'row' },
+          act('✓ Approve reply', async () => { await api(`${base}/messages/${x.m.id}/approve`, { method: 'POST', body: { text: ta.value, ...(at?.value ? { pickup_at: new Date(at.value).toISOString() } : {}) } }); }, 'primary'),
+          act('Do not answer', async () => { await api(`${base}/messages/${x.m.id}/decline`, { method: 'POST', body: {} }); })) : null);
+    };
+    const readyCard = (x) => h('li', { class: 'row tpl-row' }, h('span', { class: 'spacer' }, h('strong', {}, `To ${x.t.buyer}: `), x.m.text, h('span', { class: 'hint' }, ` · ${x.t.listing?.title ?? ''}`)),
+      copy('Copy', x.m.text), d.can_write ? act('I sent it', async () => { await api(`${base}/messages/${x.m.id}/sent`, { method: 'POST', body: {} }); }) : null);
+
+    // Add a buyer's message by hand (to test now, and until Facebook is connected).
+    const lsel = h('select', { id: 'mkml' }, d.listings.map((l) => h('option', { value: l.id }, l.title || 'Untitled item')));
+    const who = h('input', { id: 'mkmb', placeholder: 'Buyer name, e.g. Sam K.' });
+    const txt = h('textarea', { id: 'mkmt', rows: 3, placeholder: 'Paste the buyer’s message, e.g. “Is this still available? Would you take $30?”' });
+    const addOut = h('div');
+    const addBtn = h('button', { class: 'primary' }, d.ai_ready ? '✨ Claude: read and answer' : 'Add the message');
+    addBtn.addEventListener('click', busy(addBtn, async () => {
+      try { await api(`${base}/messages`, { method: 'POST', body: { listing_id: lsel.value, buyer: who.value, text: txt.value } }); render(); } catch (e) { addOut.replaceChildren(notice('error', e.message)); }
+    }));
+
+    add(main, h('a', { href: link() }, '← Marketplace'), h('h1', {}, 'Buyer messages'),
+      h('p', { class: 'sub-title' }, 'Claude reads each buyer’s message and answers from your listing. Simple questions can be answered by itself. A discount, a pickup time, your exact address or your phone number always waits for you.'),
+      notice('warn', `⚠ ${d.facebook.note} Until then, paste a buyer’s message below: everything else works the same.`),
+      out,
+      h('section', { class: 'card' }, h('label', { class: 'row', for: 'mkauto' }, auto, h('span', {}, h('strong', {}, 'Answer simple questions by itself'), ' — “Is it available?”, the condition, what is included, the general area. Turning this on is your standing approval for those answers only.'))),
+      h('h2', {}, `🔔 Needs your answer (${needs.length})`),
+      needs.length ? h('ul', { class: 'plain' }, needs.map(needCard)) : h('div', { class: 'card empty' }, 'Nothing is waiting for you.'),
+      h('h2', {}, `📅 Pickup schedule (${d.pickups.length})`),
+      d.pickups.length ? h('ul', { class: 'card plain' }, d.pickups.map((p) => h('li', { class: 'row tpl-row' }, h('span', { class: 'spacer' }, h('strong', {}, when(p.at)), ` · ${p.buyer} · ${p.listing?.title ?? ''}`),
+        d.can_write ? act('Picked up', async () => { await api(`${base}/pickups/${p.id}/done`, { method: 'POST', body: {} }); }) : null,
+        d.can_write ? act('Cancel', async () => { await api(`${base}/pickups/${p.id}/cancel`, { method: 'POST', body: {} }); }, 'ghost') : null))) : h('div', { class: 'card empty' }, 'No pickups planned. When you approve a pickup reply with a date and time, it appears here.'),
+      h('h2', {}, `📤 Ready to send (${ready.length})`),
+      h('p', { class: 'hint' }, 'Facebook is not connected, so copy each reply into Messenger and press “I sent it”.'),
+      ready.length ? h('ul', { class: 'card plain' }, ready.map(readyCard)) : h('div', { class: 'card empty' }, 'No replies waiting to be sent.'),
+      d.can_write && d.listings.length ? h('section', { class: 'card' }, h('h2', {}, 'Add a buyer’s message'),
+        h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'mkml' }, 'Item'), lsel), h('div', {}, h('label', { for: 'mkmb' }, 'Buyer'), who)),
+        h('label', { for: 'mkmt' }, 'Message'), txt, h('div', { class: 'row' }, addBtn), addOut) : null,
+      h('h2', {}, 'Conversations'),
+      d.threads.length ? h('ul', { class: 'plain' }, d.threads.map((t) => h('li', { class: 'card' }, h('details', {}, h('summary', {}, `${t.buyer} · ${t.listing?.title ?? ''}${t.needs ? ` · 🔔 ${t.needs}` : ''}`),
+        h('ul', { class: 'mk-chat' }, t.messages.filter((m) => m.status !== 'declined').map((m) => h('li', { class: m.dir === 'in' ? 'in' : 'out' }, m.text || '(no reply)',
+          m.dir === 'out' ? h('span', { class: 'hint' }, ` · ${{ needs_seller: 'waiting for you', ready: 'ready to send', sent: 'sent' }[m.status] ?? m.status}`) : null))))))) : h('div', { class: 'card empty' }, 'No buyer messages yet.'));
+  }
+
   async function listingPage({ company, main }, data, l, base, link) {
     const lb = `${base}/listings/${l.id}`;
     const out = h('div');
@@ -1275,13 +1342,22 @@
         if (url === null) return;
         await api(`${lb}/listed`, { method: 'POST', body: { url: url.trim() } });
       }, 'primary') : null)) : null;
+    // 1. Publish to Marketplace: the big button after the whole listing. Facebook is not connected yet, so the
+    //    request is recorded, labelled honestly, and the one-minute shortcut below does the posting for now.
+    const pub = l.publish;
+    const publishCard = data.can_write && ['draft', 'approved'].includes(l.status) ? h('section', { class: 'card mk-publish' },
+      h('h2', {}, '1. Publish to Marketplace'),
+      l.status === 'draft' ? h('p', { class: 'hint' }, 'Approve the listing first (button below). Then “Publish to Marketplace” is ready.') : null,
+      l.status === 'approved' && l.approved ? act('🚀 Publish to Marketplace', async () => { await api(`${lb}/publish`, { method: 'POST', body: {} }); }, 'primary big') : null,
+      pub && l.status === 'approved' ? notice('warn', `Publish requested ${new Date(pub.requested_at).toLocaleString('en-CA')} · Status: waiting for the Facebook connection. ${data.facebook?.note ?? ''} Use the shortcut below to post it now.`)
+        : l.status === 'approved' ? h('p', { class: 'hint' }, data.facebook?.marketplace ? 'Posts the approved listing on Facebook Marketplace.' : 'Facebook is not connected yet: pressing it records the request, and the shortcut below posts it in about a minute.') : null) : null;
     add(main, h('a', { href: link() }, '← Marketplace'), h('h1', {}, `${l.title || 'Untitled item'} `, h('span', { class: `badge ${L_BADGE[l.status]}` }, L_LABEL[l.status])),
       l.status === 'draft' ? notice('info', l.written_by === 'claude' ? 'Claude wrote this from the photos. Check it — especially brand, size and condition — then approve it.' : 'Write the title and description, then approve it.') : null,
       l.checks.length && l.status === 'draft' ? h('div', { class: 'notice warn', role: 'note' }, h('strong', {}, 'Please check: '), h('ul', {}, l.checks.map((c) => h('li', {}, c)))) : null,
       l.status === 'approved' && !l.approved ? notice('warn', 'This listing changed after it was approved. Approve it again.') : null,
       l.status === 'listed' ? notice('ok', `On Facebook Marketplace since ${new Date(l.listed_at).toLocaleString('en-CA')}.`) : null,
       l.listed_url ? h('p', {}, h('a', { href: l.listed_url, target: '_blank', rel: 'noopener' }, 'Open the listing on Facebook')) : null,
-      fb, out, gallery,
+      out, gallery,
       h('section', { class: 'card' }, h('div', { class: 'grid2' },
         h('div', { class: 'full' }, h('label', { for: 'lt' }, 'Title'), F.title),
         h('div', {}, h('label', { for: 'lp' }, 'Price (CAD)'), F.price), h('div', {}, h('label', { for: 'lbr' }, 'Brand'), F.brand),
@@ -1289,6 +1365,7 @@
         h('div', { class: 'full' }, h('label', { for: 'ld' }, 'Description'), F.description),
         h('div', { class: 'full' }, h('label', { for: 'll' }, 'Pickup location'), F.location)),
       editable ? h('div', { class: 'row' }, save, l.status !== 'draft' ? h('span', { class: 'hint' }, l.status === 'approved' ? 'Saving a change cancels the approval.' : 'Change it on Facebook too.') : null) : null),
+      publishCard, fb,
       data.can_write ? h('div', { class: 'row' },
         l.status === 'draft' ? act('✓ Approve this exact listing', async () => { if (!confirm('Approve this exact listing? Any later change cancels the approval.')) throw new Error('Not approved.'); await api(`${lb}/approve`, { method: 'POST', body: { version: l.version } }); }, 'primary') : null,
         l.status === 'draft' && data.ai_ready ? act('Ask Claude again', async () => { await api(`${lb}/again`, { method: 'POST', body: {} }); }) : null,
