@@ -991,11 +991,45 @@
         h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'mbl' }, 'Name it'), label), h('div', {}, h('label', { for: 'mbh' }, 'Gmail address'), hint)), co,
         h('div', { class: 'row' }, connect, h('span', { class: 'hint' }, 'Google asks you to allow access. Social Desk reads, drafts and sends only when you press Send. You can disconnect at any time.')))
         : h('p', { class: 'hint' }, 'Only an owner or admin connects mailboxes.')));
+    add(main, await canvaCard(company, isAdmin));
     add(main, await pictureCard(company, isAdmin));
     add(main, h('section', { class: 'card' }, h('h2', {}, 'Other connections'), h('ul', { class: 'links' },
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'Claude AI (drafting)'), h('div', { class: 'hint' }, st.ai_ready ? 'On: reply drafts and Write with AI use Claude.' : 'Off: drafts use templates. The server owner adds an Anthropic API key to switch it on.')), h('span', { class: `badge ${st.ai_ready ? 'live' : 'planned'}` }, st.ai_ready ? 'On' : 'Off')),
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'Buffer (social posts)'), h('div', { class: 'hint' }, 'Arrives with Posts & Scheduling.')), h('span', { class: 'badge planned' }, 'Planned · Phase 3')),
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'WordPress website'), h('div', { class: 'hint' }, 'Arrives with Website Content.')), h('span', { class: 'badge planned' }, 'Planned · Phase 2')))));
+  }
+
+  // Canva: the company's own Canva account makes real-looking photos for posts (signed in through Canva).
+  async function canvaCard(company, isAdmin) {
+    const base = `/api/companies/${company.id}/connections`;
+    const st = (await api(base)).canva;
+    const out = h('div');
+    const badge = h('span', { class: `badge ${st.connected ? 'live' : 'planned'}` }, st.connected ? 'On' : 'Off');
+    const connect = h('button', { class: 'primary' }, st.connected ? 'Sign in to Canva again' : 'Connect Canva');
+    connect.addEventListener('click', busy(connect, async () => {
+      try { const x = await api(`${base}/canva/connect`, { method: 'POST', body: {} }); location.href = x.url; } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    const testBtn = h('button', {}, 'Make a test picture');
+    testBtn.addEventListener('click', busy(testBtn, async () => {
+      out.replaceChildren(notice('info', 'Canva is making a test picture… this can take up to a minute.'));
+      try {
+        const r = await api(`${base}/canva/test`, { method: 'POST', body: {} });
+        out.replaceChildren(notice('ok', 'It works. Canva just made this picture (it is also saved in your Canva account):'), h('img', { src: r.data, alt: 'Test picture made by Canva', class: 'pic-test' }),
+          r.link ? h('p', {}, h('a', { href: r.link, target: '_blank', rel: 'noopener' }, 'Open it in Canva')) : null);
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }));
+    const disc = h('button', { class: 'danger' }, 'Disconnect');
+    disc.addEventListener('click', busy(disc, async () => { if (!confirm('Disconnect Canva? Social Desk forgets the Canva sign-in. Your Canva account and designs are not changed.')) return; await api(`${base}/canva`, { method: 'DELETE' }); render(); }));
+    return h('section', { class: 'card', id: 'canva-service' },
+      h('div', { class: 'row' }, h('h2', { class: 'spacer' }, 'Canva (real-looking photos)'), badge),
+      h('p', { class: 'hint' }, 'Connect your own Canva account (free or paid). Claude writes what the picture should show and Canva makes a real-looking photo of it for your poster, reel or article; each picture is also saved in your Canva account. Only the picture description is sent to Canva, never your caption or customer data. Canva’s own limits for your plan apply.'),
+      st.connected ? h('p', {}, `Connected since ${when(st.connected_at)}.`) : h('p', {}, 'Not connected yet.'),
+      isAdmin ? h('div', {},
+        !st.can_store ? notice('warn', 'This server cannot store keys yet: the server owner sets SD_SECRET_KEY (see README).') : null,
+        h('div', { class: 'row' }, connect, st.connected ? testBtn : null, st.connected ? disc : null),
+        st.connected ? null : h('p', { class: 'hint' }, 'Press Connect Canva, sign in to Canva and press Allow. You come back here when it is done.'),
+        out)
+        : h('p', { class: 'hint' }, 'Only an owner or admin connects Canva.'));
   }
 
   // Picture service: real-looking photos for posts from FLUX on the company's own (free) Cloudflare account.
