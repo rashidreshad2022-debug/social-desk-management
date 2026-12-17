@@ -17,4 +17,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install reportlab Pillow pymupdf
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm test
