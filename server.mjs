@@ -18,6 +18,7 @@ import { handleServices, canvaCallback } from './lib/services.mjs';
 import { handleMarket, mediaBytes, addVideo, MAX_VIDEO } from './lib/market.mjs';
 import { handleMarketMessages } from './lib/marketmsg.mjs';
 import { photoBytes } from './lib/library.mjs';
+import { videoConfig, handleVideo, videoRaw, recoverVideoJobs } from './lib/videoedit.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/studio.js': 'studio.js', '/visuals.js': 'visuals.js', '/scenes.js': 'scenes.js', '/studio.css': 'studio.css' };
@@ -31,7 +32,7 @@ const MODULES = [
   { key: 'email', name: 'Email Desk', state: 'live', phase: 3 },
   { key: 'posts', name: 'Posts & Scheduling', state: 'live', phase: 3 },
   { key: 'marketplace', name: 'Marketplace', state: 'live', phase: 3 },
-  { key: 'video', name: 'Video Editing', state: 'planned', phase: 3 },
+  { key: 'video', name: 'Video Editing', state: 'live', phase: 3 },
 ];
 
 class HttpError extends Error {
@@ -58,7 +59,8 @@ async function body(req, limit) {
 export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.db', secureCookies = process.env.SD_SECURE_COOKIES === '1', baseUrl = process.env.SD_BASE_URL, env: envIn = process.env } = {}) {
   const db = openDb(dbFile);
   // Mailbox tokens are encrypted with SD_SECRET_KEY; Gmail and Claude are only used when their keys are set.
-  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), canva: canvaConfig(envIn), photos: photoConfig(envIn) };
+  const env = { secret: envIn.SD_SECRET_KEY || null, gmail: gmailConfig(envIn), ai: aiConfig(envIn), image: imageConfig(envIn), canva: canvaConfig(envIn), photos: photoConfig(envIn), video: videoConfig(envIn, dbFile) };
+  recoverVideoJobs(db);
   const baseOf = (req) => (baseUrl ?? `http://${req.headers.host}`).replace(/\/$/, '');
   const cookieFlags = `HttpOnly; Path=/; SameSite=Strict${secureCookies ? '; Secure' : ''}`;
 
@@ -113,7 +115,9 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     const user = auth.sessionUser(db, sessionToken);
     // A phone video for a listing comes as the raw file, not JSON.
     const videoUpload = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/marketplace\/listings\/[0-9a-f-]{36}\/video$/.test(path);
-    const json = req.method === 'GET' || videoUpload ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/marketplace(\/|$)/.test(path) ? 6_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
+    // A long video for Video Editing arrives in raw 32 MB pieces.
+    const videoChunk = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/video\/[0-9a-f-]{36}\/chunk$/.test(path);
+    const json = req.method === 'GET' || videoUpload || videoChunk ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/marketplace(\/|$)/.test(path) ? 6_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -280,6 +284,12 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       const chunks = []; let size = 0;
       for await (const c of req) { size += c.length; if (size > MAX_VIDEO) throw new HttpError(413, 'The video is too large (50 MB at most). Record a shorter clip.'); chunks.push(c); }
       return send(201, addVideo(db, { company, user, lid: path.split('/').at(-2), type: req.headers['content-type'], bytes: Buffer.concat(chunks) }));
+    }
+    if (sub.startsWith('/video')) {
+      if (await videoRaw({ db, env, user, company, sub, req, res, url })) return;
+      const r = await handleVideo({ db, env, user, company, sub, method: req.method, json });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
     }
     if (sub.startsWith('/marketplace')) {
       const r = (await handleMarketMessages({ db, env, user, company, sub, method: req.method, json })) ?? (await handleMarket({ db, env, user, company, sub, method: req.method, json }));

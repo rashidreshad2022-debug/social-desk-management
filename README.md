@@ -17,6 +17,7 @@ A customer-owned web workspace. Each customer opens a one-time activation link, 
 
 - Node.js 22.5 or newer. No npm packages are needed.
 - Python 3.11+ with `reportlab` and `Pillow`. Add `pymupdf` if you want the optional signature fields on PDFs.
+- For **Video Editing**: `ffmpeg` and `ffprobe` (for example `sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Optional: a local speech-to-text program for words, ums, repeated words and subtitles (see Video Editing below).
 - Nothing else: the PDF renderer is included in `vendor/billing/` (copied from the original Social Desk). `SD_BILLING_DIR` can point elsewhere.
 
 ## Run locally (fictional data)
@@ -53,6 +54,11 @@ Open the printed link and choose a password. Then:
 | `SD_CF_ACCOUNT_ID` | Cloudflare account id (32 characters), for `SD_IMAGE_PROVIDER=cloudflare` | — |
 | `SD_IMAGE_MODEL` | Optional image model (default `@cf/black-forest-labs/flux-1-schnell`, `gpt-image-1` or `gemini-2.5-flash-image`) | — |
 | `SD_AI_MODEL` | Claude model for drafting | `claude-opus-5-5` |
+| `SD_VIDEO_DIR` | Folder for uploaded videos and edited versions, on a disk with room (a 4-hour phone video can be 10–20 GB, and each version needs room too) | `sd-videos` next to the database |
+| `SD_VIDEO_MAX_HOURS` / `SD_VIDEO_MAX_BYTES` | Longest and largest video accepted | `4` / `20000000000` |
+| `SD_STT_CMD` | Optional. A local speech-to-text command; `{in}` is replaced by a 16 kHz WAV file and `{out}` by the output name. It must write `{out}.json` (whisper.cpp `-ojf`, or `{"segments":[{"start","end","text","words":[{"start","end","word"}]}]}`), or `{out}.srt` / `{out}.vtt`. Example with whisper.cpp: `whisper-cli -m /opt/models/ggml-large-v3-turbo.bin -l auto -ml 1 -ojf -of {out} {in}` | off |
+| `SD_RNNOISE_MODEL` | Optional. An RNNoise model file (`.rnnn`) for stronger voice clean-up with “strong” noise removal | off |
+| `SD_FFMPEG` / `SD_FFPROBE` / `SD_VIDEO_PRESET` | ffmpeg programs and the x264 speed preset | `ffmpeg` / `ffprobe` / `veryfast` |
 
 ## Marketplace
 
@@ -69,6 +75,22 @@ Besides title, price, category, condition, description, brand and location, each
   - Simple questions (available?, condition, what is included, general area) can be answered by themselves once the seller switches on "Answer simple questions by itself"; that switch is the seller's standing approval for those answers only, and it is off by default.
   - A discount or offer, a pickup day and time, the exact address and a phone number always wait for the seller: the Marketplace page shows "🔔 N buyer messages need your answer", the seller edits and approves the reply, and an approved pickup goes on the pickup schedule.
   - Facebook chats cannot be read or answered by outside apps for ordinary sellers, so buyer messages are pasted by hand and approved replies are copied into Messenger ("I sent it"). Without Claude, plain word rules sort the messages and everything waits for the seller.
+
+## Video Editing
+
+Upload a video recorded on a phone or camera — from a few seconds up to 4 hours — and tell Claude how to edit it in your own words (type it or use 🎤). Then watch the new version on the page, download the MP4, or ask for another change.
+
+- **Upload**: the browser sends the file in 32 MB pieces, retrying a piece up to three times, so long videos survive a weak connection. The original is kept unchanged on the server; every version is made again from it, so later rounds lose no quality.
+- **What Claude can do** (the instruction becomes an exact edit plan; without Claude, simple word rules in English and Persian/Dari read the instruction):
+  - remove empty pauses and silences (a short natural breath stays);
+  - remove ums and uhs, and words or sentences said twice (the first one goes) — these need the words of the video (speech-to-text below);
+  - clean background noise: “light” for hum, fans and traffic; “strong” also cuts very low and very high noise such as horns and wind more firmly. Laughter, horns or music that the speech-to-text marks in brackets (`[laughter]`, `(horn honking)`) can be cut out. A noise that sounds at the same moment as the voice can be made quieter, not taken out completely;
+  - cut or make silent any part you name by time (“cut 12:30 to 12:45”, “at 30:10 there is a horn, make it silent”) or by what is said;
+  - subtitles in the spoken language, or translated by Claude into another language (English, Persian, Dari, Pashto, Arabic, French …): as a track that can be switched on and off, or drawn into the picture; each language is also downloadable as `.srt`.
+- **Before and after**: each version shows the old length and the new one (“2:03:10 → 1:12:40, 50:30 shorter”) and how much each kind of cut removed. **⏱ Add the time of the video** writes where the player is, for changes like “at this second …”. A new change starts from the version you choose; times are on that version.
+- **Speech-to-text** stays on your server: install [whisper.cpp](https://github.com/ggml-org/whisper.cpp), download a model and set `SD_STT_CMD` (table above). Without it, pauses, noise clean-up and cuts by time work; the page says plainly what needs the words.
+- **Speed**: one job runs at a time. On a 4-core server a 10-minute 720p video with 100 cuts is made in about 70 seconds with the `ultrafast` preset; the default `veryfast` gives smaller files and takes about twice as long. Speech-to-text of a long video can take as long as the video itself, depending on the model and the server. If the server restarts during a job, the page says so and the job is started again with one press.
+- **Privacy**: the video stays on your server. Only the transcript text and your instruction go to Claude (when `ANTHROPIC_API_KEY` is set). Viewers can watch and download; owners, admins and managers can upload, edit and delete.
 
 ## Team Work Center
 

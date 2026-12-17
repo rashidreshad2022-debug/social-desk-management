@@ -148,7 +148,7 @@
     $app.replaceChildren(h('div', { class: 'shell' }, nav, main));
     const ctx = { company, r, main };
     if (!company.licence_active && r.module !== 'settings') { add(main, notice('warn', 'This workspace licence is not active. Your records are kept. The owner can export them from Settings.')); return; }
-    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, posts: viewPosts, marketplace: viewMarketplace, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
+    const view = { home: viewHome, billing: viewBilling, team: viewTeam, email: viewEmail, posts: viewPosts, marketplace: viewMarketplace, video: viewVideo, connections: viewConnections, approvals: viewApprovals, activity: viewActivity, settings: viewSettings }[r.module] ?? viewPlanned;
     view(ctx).catch((e) => add(main, notice('error', e.message)));
   }
 
@@ -1426,11 +1426,252 @@
         : h('div', { class: 'card empty' }, 'Nothing is waiting for approval.'));
   }
 
+  // ---------- Video Editing: upload (up to 4 hours), say how to edit, watch, download, change again ----------
+  const vfmt = (s) => { s = Math.max(0, Math.round(Number(s) || 0)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60; return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`; };
+  const vsize = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+  const VSTAT = { uploading: ['Upload not finished', 'overdue'], analysing: ['Claude is listening', 'draft'], ready: ['Ready to edit', 'live'], failed: ['Problem', 'overdue'],
+    queued: ['Waiting', 'draft'], rendering: ['Being made', 'draft'], done: ['Ready', 'live'] };
+  const VLANGS = ['English', 'Persian (Farsi)', 'Dari', 'Pashto', 'Arabic', 'Urdu', 'French', 'Spanish', 'Turkish', 'German', 'Hindi', 'Chinese', 'Russian'];
+  const VCHIPS = [
+    ['Edit it like a professional', 'Edit it like a professional video editor with 20 years of experience: remove the empty pauses, the ums and the words said twice, and clean the background noise. Keep it natural.'],
+    ['Remove empty pauses', 'Remove the empty pauses and silences.'],
+    ['Remove um / uh and repeats', 'Remove um, uh and words or sentences I said twice.'],
+    ['Remove noise, horns, laughter', 'Remove the background noise, car horns, laughter and other disturbing sounds.'],
+  ];
+  // The file goes up in 32 MB pieces, each tried three times, so a long video survives a weak connection.
+  function sendPiece(url, blob, onProgress) {
+    return new Promise((ok, bad) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', url);
+      x.setRequestHeader('X-CSRF-Token', me.csrf);
+      x.setRequestHeader('Content-Type', 'application/octet-stream');
+      x.setRequestHeader('Accept', 'application/json');
+      x.upload.onprogress = (e) => onProgress(e.loaded);
+      x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch { /* empty */ } if (x.status === 200) ok(j); else bad(Object.assign(new Error(j.error ?? `Upload failed (${x.status})`), { status: x.status })); };
+      x.onerror = () => bad(new Error('The connection dropped.'));
+      x.send(blob);
+    });
+  }
+  async function uploadVideo(base, file, chunk, show) {
+    const ed = await api(`${base}/uploads`, { method: 'POST', body: { name: file.name, size: file.size } });
+    let at = 0;
+    const started = Date.now();
+    while (at < file.size) {
+      const piece = file.slice(at, at + chunk);
+      for (let t = 1; ; t++) {
+        try {
+          const r = await sendPiece(`${base}/${ed.id}/chunk?offset=${at}`, piece, (n) => {
+            const done = at + n, sec = (Date.now() - started) / 1000, left = done > 0 ? (sec / done) * (file.size - done) : 0;
+            show(done / file.size, `Uploading ${vsize(done)} of ${vsize(file.size)}${sec > 5 ? ` · about ${vfmt(left)} left` : ''}. Keep this page open.`);
+          });
+          at = r.received;
+          break;
+        } catch (e) {
+          if (t >= 3 || (e.status && e.status < 500 && e.status !== 409)) throw e;
+          show(at / file.size, `The connection dropped. Trying again (${t} of 3)…`);
+          await new Promise((r) => setTimeout(r, 2000 * t));
+          if (e.status === 409) { const cur = await api(`${base}/${ed.id}`); at = cur.received; }
+        }
+      }
+    }
+    return ed;
+  }
+
+  async function viewVideo(ctx) {
+    const { company, main, r } = ctx;
+    const base = `/api/companies/${company.id}/video`;
+    const link = (...p) => `#/c/${company.id}/video${p.length ? `/${p.join('/')}` : ''}`;
+    const data = await api(base);
+    if (r.rest[0]) { await videoPage(ctx, data, base, link, r.rest[0]); return; }
+    add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Video Editing'),
+      h('p', { class: 'sub-title' }, `Upload a video you recorded on your phone or camera — from 20 seconds up to ${data.max_hours} hours. Tell Claude how to edit it, in your own words: remove empty pauses, ums and words said twice, background noise, car horns, laughter, or any part you name. Watch the new version here, download it, or ask for more changes. Your original is always kept.`))));
+    if (!data.ffmpeg) add(main, notice('warn', 'Video editing needs ffmpeg on the server. The server owner installs it once (see the README, “Video Editing”). Until then videos cannot be uploaded.'));
+    else if (!data.stt) add(main, notice('info', 'Pauses, noise clean-up and cuts by time work now. Removing ums and repeated words, and subtitles, need the words of the video: the server owner switches on speech-to-text (see the README, “Video Editing”).'));
+    if (data.can_write && data.ffmpeg) {
+      const input = h('input', { type: 'file', accept: 'video/*,.mov,.mp4,.m4v,.mkv,.avi,.mts,.3gp,.webm', class: 'mk-file', id: 'vefile' });
+      const pick = h('label', { for: 'vefile', class: 'mk-pick', role: 'button', tabindex: '0' }, '🎬 Upload a video');
+      pick.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+      const bar = h('progress', { max: '1', value: '0', class: 've-bar', hidden: true });
+      const out = h('div', { 'aria-live': 'polite' });
+      const instr = h('textarea', { id: 'veinstr0', rows: '3', placeholder: 'Optional: say now how to edit it, e.g. “Remove the empty pauses and the ums, and add English subtitles.” Claude starts as soon as the upload is done.' });
+      input.addEventListener('change', async () => {
+        const f = input.files[0];
+        if (!f) return;
+        if (f.size > data.max_bytes) { out.replaceChildren(notice('error', `This video is ${vsize(f.size)}. The most this server takes is ${vsize(data.max_bytes)}.`)); return; }
+        pick.classList.add('disabled'); bar.hidden = false;
+        try {
+          const ed = await uploadVideo(base, f, data.chunk, (p, msg) => { bar.value = p; out.replaceChildren(notice('info', msg)); });
+          if (instr.value.trim()) sessionStorage.setItem(`ve-wait-${ed.id}`, instr.value.trim());
+          location.hash = link(ed.id);
+        } catch (e) { out.replaceChildren(notice('error', `${e.message} Nothing was saved; choose the video again.`)); pick.classList.remove('disabled'); bar.hidden = true; }
+        input.value = '';
+      });
+      add(main, h('section', { class: 'card ve-up' }, h('div', { class: 'row' }, pick, input, h('span', { class: 'hint spacer' }, `MP4, MOV and other video files, up to ${data.max_hours} hours and ${vsize(data.max_bytes)}.`)),
+        h('label', { for: 'veinstr0' }, 'How should Claude edit it? (you can also say it after the upload)'), h('div', { class: 'row' }, instr, micButton(instr)), bar, out));
+    }
+    add(main, h('h2', {}, 'Your videos'), data.edits.length ? h('ul', { class: 'card plain ve-list' }, data.edits.map((e) => h('li', {}, h('a', { href: link(e.id) },
+      h('div', { class: 'row' }, h('strong', { class: 'spacer' }, e.title), h('span', { class: `badge ${VSTAT[e.status][1]}` }, VSTAT[e.status][0])),
+      h('div', { class: 'hint' }, [e.duration ? `Original ${vfmt(e.duration)}` : '', e.latest?.status === 'done' ? `Version ${e.latest.n}: ${vfmt(e.latest.duration)}` : e.latest ? `Version ${e.latest.n}: ${VSTAT[e.latest.status][0].toLowerCase()}` : 'Not edited yet', vsize(e.size)].filter(Boolean).join(' · ')))))) : h('div', { class: 'card empty' }, 'No videos yet.'));
+  }
+
+  async function videoPage(ctx, data, base, link, eid) {
+    const { main } = ctx;
+    const eb = `${base}/${eid}`;
+    let ed = await api(eb);
+    const keepValues = () => Object.fromEntries([...main.querySelectorAll('textarea[id], input[id]:not([type=file]), select[id]')].map((x) => [x.id, x.type === 'checkbox' ? x.checked : x.value]));
+    const putValues = (v) => { for (const [k, val] of Object.entries(v)) { const x = document.getElementById(k); if (x) { if (x.type === 'checkbox') x.checked = val; else x.value = val; } } };
+    const sig = (e) => JSON.stringify([e.status, e.versions.map((v) => [v.id, v.status])]);
+    let timer = null;
+    const working = (e) => e.status === 'analysing' || e.versions.some((v) => ['queued', 'rendering'].includes(v.status));
+    const poll = () => {
+      clearTimeout(timer);
+      if (!working(ed)) return;
+      timer = setTimeout(async () => {
+        if (!document.body.contains(main)) return;
+        let n;
+        try { n = await api(eb); } catch { poll(); return; }
+        if (sig(n) !== sig(ed)) { ed = n; draw(); return; }
+        ed = n;
+        for (const x of [ed, ...ed.versions]) {
+          const b = document.getElementById(`vp-${x.id}`), m = document.getElementById(`vm-${x.id}`);
+          if (b) b.value = x.progress; if (m) m.textContent = x.message;
+        }
+        poll();
+      }, 3000);
+    };
+    const doneVersions = () => ed.versions.filter((v) => v.status === 'done');
+    const baseLen = (v) => (v.base_n ? ed.versions.find((x) => x.n === v.base_n)?.duration ?? ed.duration : ed.duration);
+
+    async function submit(instruction, from, subs, out) {
+      try {
+        ed = await api(`${eb}/edit`, { method: 'POST', body: { instruction, from_version: from || undefined, ...(subs ? { subtitles: subs } : {}) } });
+        for (const t of main.querySelectorAll('.ve-ask textarea, .ve-more textarea')) t.value = '';
+        draw();
+        window.scrollTo({ top: document.getElementById('ve-versions')?.offsetTop ?? 0, behavior: 'smooth' });
+      } catch (e) { out.replaceChildren(notice('error', e.message)); }
+    }
+
+    function editBox() {
+      const box = h('section', { class: 'card ve-ask' });
+      const ta = h('textarea', { id: 've-instr', rows: '4', placeholder: 'e.g. Remove the empty pauses and the ums. At 12:30 to 12:45 cut the part about prices. There is a car horn at 30:10, remove it. Add English subtitles.' });
+      const chips = h('div', { class: 'row wrap' }, VCHIPS.map(([l, t]) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { ta.value = ta.value.trim() ? `${ta.value.trim()} ${t}` : t; ta.focus(); } }, `+ ${l}`)));
+      const lang = h('select', { id: 've-subs' }, h('option', { value: '' }, 'No subtitles'), h('option', { value: 'same' }, 'Subtitles in the spoken language'), VLANGS.map((l) => h('option', { value: l }, `Subtitles translated to ${l}`)));
+      const burn = h('input', { type: 'checkbox', id: 've-burn' });
+      const from = h('select', { id: `ve-from-${doneVersions().length}` }, h('option', { value: '' }, `The original (${vfmt(ed.duration)})`), doneVersions().map((v) => h('option', { value: v.id, selected: v === doneVersions()[0] }, `Version ${v.n} (${vfmt(v.duration)})`)));
+      const go = h('button', { class: 'primary big' }, '✂️ Start editing');
+      const out = h('div', { 'aria-live': 'polite' });
+      const subsOf = () => (lang.value ? { language: lang.value, burn: burn.checked } : null);
+      go.addEventListener('click', busy(go, async () => {
+        const t = ta.value.trim() || (lang.value ? 'Add subtitles.' : '');
+        if (!t) { out.replaceChildren(notice('error', 'Write or say how to edit the video, or press one of the buttons above.')); return; }
+        if (ed.status !== 'ready') { sessionStorage.setItem(`ve-wait-${ed.id}`, t); out.replaceChildren(notice('info', 'Claude is still listening to the video. Editing starts by itself as soon as it is done.')); return; }
+        out.replaceChildren(notice('info', 'Claude is planning the edit…'));
+        await submit(t, from.value, subsOf(), out);
+      }));
+      const noWords = ed.status === 'ready' && !ed.analysis.transcript;
+      add(box, h('h2', {}, ed.versions.length ? 'Ask for another edit' : 'How should Claude edit it?'),
+        h('div', { class: 'row' }, ta, micButton(ta)), chips,
+        h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 've-subs' }, 'Subtitles (the spoken words written under the video)'), lang,
+          h('label', { class: 'row ve-check', for: 've-burn' }, burn, h('span', {}, 'Draw them into the picture (otherwise they can be switched on and off)'))),
+        h('div', {}, h('label', { for: from.id }, 'Start from'), from, h('div', { class: 'hint' }, 'Times you write are times on this version.'))),
+        noWords ? notice('warn', `Ums, repeated words and subtitles need the words of the video. ${ed.analysis.stt ? `Speech-to-text did not work for this video${ed.analysis.stt_error ? ` (${ed.analysis.stt_error})` : ''}.` : 'Speech-to-text is not switched on for this server.'} Pauses, noise clean-up and cuts by time still work.`) : null,
+        h('div', { class: 'row' }, go), out);
+      return box;
+    }
+
+    function versionCard(v) {
+      const card = h('section', { class: 'card ve-ver' });
+      const head = h('div', { class: 'row' }, h('h3', { class: 'spacer' }, `Version ${v.n}`, h('span', { class: 'hint' }, v.base_n ? ` · changes to version ${v.base_n}` : ' · from the original')),
+        h('span', { class: `badge ${VSTAT[v.status][1]}` }, VSTAT[v.status][0]));
+      add(card, head, h('blockquote', { class: 'mk-quote' }, v.instruction), v.summary ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
+      if (v.notes) add(card, notice('warn', v.notes));
+      if (['queued', 'rendering'].includes(v.status)) {
+        add(card, h('progress', { id: `vp-${v.id}`, max: '1', value: String(v.progress), class: 've-bar' }), h('p', { id: `vm-${v.id}`, class: 'hint' }, v.message),
+          h('p', { class: 'hint' }, 'You can close this page; the work goes on. A long video can take about as long as the video itself.'));
+        return card;
+      }
+      if (v.status === 'failed') { add(card, notice('error', v.message)); }
+      if (v.status !== 'done') return card;
+      const before = baseLen(v);
+      const R = v.removed ?? {};
+      const removed = [['Pauses', R.pauses], ['Ums', R.fillers], ['Repeated words', R.repeats], ['Sounds', R.sounds], ['Parts you named', R.asked]].filter(([, s]) => s > 0);
+      if (v.message) add(card, notice('warn', v.message));
+      const vurl = `${eb}/versions/${v.id}/video`;
+      const player = h('video', { controls: true, preload: 'metadata', playsinline: true, src: vurl, class: 've-player', id: `vv-${v.id}` },
+        v.subtitles.map((s, i) => h('track', { kind: 'subtitles', label: s.lang, srclang: s.lang === 'Spoken language' ? (ed.analysis.language || 'und') : 'und', src: `${eb}/versions/${v.id}/subtitles?lang=${encodeURIComponent(s.lang)}&format=vtt`, default: i === 0 })));
+      add(card, h('div', { class: 've-len' }, h('div', {}, h('span', { class: 'hint' }, v.base_n ? `Version ${v.base_n}` : 'Original'), h('strong', {}, vfmt(before))), h('div', { class: 've-arrow' }, '→'),
+        h('div', {}, h('span', { class: 'hint' }, `Version ${v.n}`), h('strong', {}, vfmt(v.duration))),
+        h('div', { class: 've-saved' }, before - v.duration >= 1 ? `${vfmt(before - v.duration)} shorter` : 'Same length')),
+      removed.length ? h('div', { class: 'row wrap' }, removed.map(([l, s]) => h('span', { class: 'chip' }, `${l}: ${vfmt(s)} removed`)), v.cleanup !== 'off' ? h('span', { class: 'chip' }, `Sound cleaned (${v.cleanup})`) : null, v.mutes ? h('span', { class: 'chip' }, `${v.mutes} part${v.mutes > 1 ? 's' : ''} made silent`) : null) : null,
+      player,
+      h('div', { class: 'row wrap' }, h('a', { class: 'button-link primary', href: `${vurl}?download=1` }, `⬇ Download MP4 (${vsize(v.size)})`),
+        v.subtitles.map((s) => h('a', { class: 'button-link', href: `${eb}/versions/${v.id}/subtitles?lang=${encodeURIComponent(s.lang)}` }, `⬇ Subtitles: ${s.lang} (.srt)`))));
+      if (data.can_write) {
+        const ta = h('textarea', { id: `ve-more-${v.id}`, rows: '2', placeholder: 'Not quite right? e.g. “At 12:30 to 12:45 cut this part.” “At 30:10 there is a horn, make it silent.” “Add Pashto subtitles.”' });
+        const at = h('button', { type: 'button', title: 'Writes the time where the video is now' }, '⏱ Add the time of the video');
+        at.addEventListener('click', () => { ta.value = `${ta.value.trim()} ${vfmt(player.currentTime)}`.trim(); ta.focus(); });
+        const go = h('button', { class: 'primary' }, 'Make this change');
+        const out = h('div');
+        go.addEventListener('click', busy(go, async () => {
+          if (!ta.value.trim()) { out.replaceChildren(notice('error', 'Say what to change.')); return; }
+          out.replaceChildren(notice('info', 'Claude is planning the change…'));
+          await submit(ta.value.trim(), v.id, null, out);
+        }));
+        const del = h('button', { class: 'ghost danger' }, 'Delete this version');
+        del.addEventListener('click', busy(del, async () => { if (!confirm(`Delete version ${v.n}? The original stays.`)) return; await api(`${eb}/versions/${v.id}`, { method: 'DELETE' }); ed = await api(eb); draw(); }));
+        add(card, h('div', { class: 've-more' }, h('label', { for: `ve-more-${v.id}` }, 'Change something in this version'), h('div', { class: 'row' }, ta, micButton(ta)), h('div', { class: 'row wrap' }, at, go, h('span', { class: 'spacer' }), del), out));
+      }
+      return card;
+    }
+
+    function draw() {
+      const vals = keepValues();
+      main.replaceChildren(main.firstChild);
+      const a = ed.analysis ?? {};
+      add(main, h('p', {}, h('a', { href: link() }, '← All videos')),
+        h('div', { class: 'row page-head' }, h('h1', { class: 'spacer' }, ed.title), h('span', { class: `badge ${VSTAT[ed.status][1]}` }, VSTAT[ed.status][0])));
+      if (ed.status === 'uploading') add(main, notice('warn', `The upload stopped at ${vsize(ed.received)} of ${vsize(ed.size)}. Delete this and upload the video again.`));
+      if (ed.status === 'failed') {
+        const again = h('button', { class: 'primary' }, 'Try again');
+        again.addEventListener('click', busy(again, async () => { ed = await api(`${eb}/analyse`, { method: 'POST', body: {} }); draw(); }));
+        add(main, notice('error', ed.message), data.can_write ? again : null);
+      }
+      if (ed.status !== 'uploading') {
+        add(main, h('section', { class: 'card ve-orig' }, h('div', { class: 'row' }, h('strong', { class: 'spacer' }, `Original: ${vfmt(ed.duration)}`), h('span', { class: 'hint' }, [ed.width ? `${ed.width}×${ed.height}` : '', vsize(ed.size), ed.has_audio ? '' : 'no sound'].filter(Boolean).join(' · '))),
+          h('details', {}, h('summary', {}, 'Watch the original'), h('video', { controls: true, preload: 'none', playsinline: true, src: `${eb}/original`, class: 've-player' })),
+          ed.status === 'analysing' ? [h('progress', { id: `vp-${ed.id}`, max: '1', value: String(ed.progress), class: 've-bar' }), h('p', { id: `vm-${ed.id}`, class: 'hint' }, ed.message)] : null,
+          ed.status === 'ready' ? h('ul', { class: 'plain ve-facts' },
+            h('li', {}, `🔇 Pauses longer than 0.7 s: ${a.pauses ?? 0}${a.pause_seconds ? ` (together ${vfmt(a.pause_seconds)})` : ''}`),
+            h('li', {}, a.transcript ? `🗣 Words found: ${a.words || a.segments}${a.language ? ` · language: ${a.language}` : ''}` : '🗣 Words: not available (speech-to-text is not switched on, or nobody speaks)')) : null));
+        if (data.can_write && ['ready', 'analysing'].includes(ed.status)) add(main, editBox());
+      }
+      if (ed.versions.length) add(main, h('h2', { id: 've-versions' }, 'Edited versions'), ed.versions.map(versionCard));
+      if (data.can_write) {
+        const del = h('button', { class: 'ghost danger' }, 'Delete this video and all its versions');
+        del.addEventListener('click', busy(del, async () => { if (!confirm('Delete this video, its original and every edited version from the server?')) return; await api(eb, { method: 'DELETE' }); location.hash = link(); }));
+        add(main, h('p', { class: 've-del' }, del));
+      }
+      putValues(vals);
+      // An instruction written before the upload finished starts by itself when the video is ready.
+      const waiting = sessionStorage.getItem(`ve-wait-${ed.id}`);
+      if (waiting && ed.status === 'ready' && !ed.versions.some((v) => ['queued', 'rendering'].includes(v.status))) {
+        sessionStorage.removeItem(`ve-wait-${ed.id}`);
+        const o = h('div');
+        main.append(o);
+        submit(waiting, '', null, o);
+      } else if (waiting && ed.status === 'analysing') {
+        const ta = document.getElementById('ve-instr');
+        if (ta && !ta.value) ta.value = waiting;
+      }
+      poll();
+    }
+    draw();
+  }
+
   // ---------- Planned modules: honest placeholders, no mock features ----------
   const PLANNED = {
     website: ['Website Content Management', 'Connect Website, New Article and Website Inbox move here in Phase 2 (WordPress first, drafts only until each site is verified).'],
     posts: ['Posts & Scheduling', 'Campaign drafts and Buffer scheduling with per-channel status arrive in Phase 3.'],
-    video: ['Video Editing', 'Upload, cut-list review and background rendering arrive in Phase 3.'],
   };
   // ---------- Posts & Scheduling: caption, hashtags, poster and short video, plan, review, approve ----------
   const PSTAT = { draft: ['Draft', 'draft'], ready_for_review: ['Ready for review', 'overdue'], approved: ['Approved · post it now', 'issued'], done: ['Posted', 'paid'], cancelled: ['Cancelled', 'planned'] };
