@@ -299,3 +299,5 @@ pre.caption { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; mar
 .lib-item textarea { width: 100%; box-sizing: border-box; font-size: 14px; }
 .lib-item p { margin: 0; }
 .lib-item img { background: #eef1f5; }
+.pic-test { max-width: 320px; width: 100%; border-radius: 10px; display: block; margin-top: 8px; }
+.steps { padding-left: 20px; } .steps li { margin: 4px 0; }

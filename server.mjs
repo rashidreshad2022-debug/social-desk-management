@@ -13,6 +13,7 @@ import { handleEmail, oauthCallback, dailySort } from './lib/email.mjs';
 import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
 import { handlePosts } from './lib/posts.mjs';
+import { handleServices } from './lib/services.mjs';
 import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
@@ -255,6 +256,11 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       if (!r) throw new HttpError(404, 'Photo not found.');
       res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=86400' });
       return res.end(Buffer.from(r.bytes));
+    }
+    if (sub.startsWith('/connections')) {
+      const r = await handleServices({ db, env, user, company, sub, method: req.method, json });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
     }
     if (sub.startsWith('/posts')) {
       const r = await handlePosts({ db, env, user, company, sub, method: req.method, json, url });
