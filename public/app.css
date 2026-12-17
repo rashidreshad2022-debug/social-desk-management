@@ -316,3 +316,10 @@ pre.caption { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; mar
 .mk-gallery img, .mk-gallery video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #000; }
 .mk-copy { gap: 6px; flex-wrap: wrap; display: inline-flex; }
 .mk-fb { border: 2px solid #1877f2; }
+
+.mk-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.mk-top { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; margin: 8px 0 12px; }
+.mk-pick { display: inline-flex; align-items: center; cursor: pointer; background: var(--teal, #0f766e); border: 1px solid var(--teal, #0f766e); color: #fff; font-weight: 600; border-radius: 8px; padding: 12px 20px; min-height: 48px; font-size: 1.05em; }
+.mk-pick.disabled { opacity: .55; pointer-events: none; }
+.mk-price { min-width: 200px; }
+.mk-price input { font-size: 1.2em; }

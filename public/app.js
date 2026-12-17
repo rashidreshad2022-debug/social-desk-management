@@ -1139,61 +1139,101 @@
     })));
   }
 
+  // A photo from a phone or computer as a small JPEG data URL; tries the studio's way, then the browser's
+  // own decoder. Throws with a plain reason (iPhone HEIC on a browser that cannot open it).
+  async function photoData(file) {
+    const ST = window.SocialDeskStudio;
+    try { return await ST.shrinkPhoto(file.type ? file : new File([file], file.name, { type: 'image/jpeg' })); } catch { /* next way */ }
+    try {
+      const bm = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      for (const [side, q] of [[1080, 0.8], [860, 0.65], [700, 0.55]]) {
+        const k = Math.min(1, side / Math.max(bm.width, bm.height));
+        const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+        c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+        const d = c.toDataURL('image/jpeg', q);
+        if (d.length < 280_000) return d;
+      }
+    } catch { /* below */ }
+    if (/\.hei[cf]$/i.test(file.name) || /hei[cf]/i.test(file.type)) throw new Error('iPhone HEIC photo that this browser cannot open. On the iPhone: Settings → Camera → Formats → Most Compatible, or share the photo as JPG.');
+    throw new Error('this file could not be opened as a photo. Use JPG or PNG.');
+  }
+
+  // New listing: at the top only "Add photos or a video" and the price (and the pickup location the first
+  // time). As soon as there is a photo and a price, Claude looks at the item and writes the listing.
   function newListingCard(data, base, link) {
-    const picked = []; // { file, kind, url }
-    const files = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'st-file', id: 'mkfiles' });
+    const picked = []; // { file, kind, url, data? (photo JPEG), frames? (video) }
+    const files = h('input', { type: 'file', accept: 'image/*,video/*', multiple: true, class: 'mk-file', id: 'mkfiles' });
     const thumbs = h('div', { class: 'mk-thumbs' });
+    const out = h('div', { role: 'status' });
+    const tip = h('div', { role: 'status' });
     const drawThumbs = () => thumbs.replaceChildren(...picked.map((p, i) => h('div', { class: 'mk-thumb' },
       p.kind === 'photo' ? h('img', { src: p.url, alt: `Photo ${i + 1}` }) : h('video', { src: p.url, muted: true, playsinline: true }),
       h('button', { class: 'mk-x', 'aria-label': 'Remove', onclick: () => { URL.revokeObjectURL(p.url); picked.splice(i, 1); drawThumbs(); } }, '×'))));
-    const addBtn = h('button', { class: 'primary big', onclick: () => files.click() }, '📷 Add photos or a video');
-    files.addEventListener('change', () => {
-      for (const f of [...(files.files ?? [])]) {
-        const kind = /^video\//.test(f.type) || /\.(mov|mp4|webm)$/i.test(f.name) ? 'video' : 'photo';
-        if (picked.filter((p) => p.kind === kind).length >= (kind === 'photo' ? 10 : 2)) continue;
-        picked.push({ file: f, kind, url: URL.createObjectURL(f) });
+    const addBtn = h('label', { for: 'mkfiles', class: 'mk-pick', role: 'button', tabindex: '0' }, '📷 Add photos or a video');
+    addBtn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); files.click(); } });
+    const price = h('input', { id: 'mkprice', inputmode: 'decimal', placeholder: 'e.g. 120', autocomplete: 'off' });
+    const loc = data.location ? null : h('input', { id: 'mknewloc', placeholder: 'e.g. Scarborough, Toronto, ON', autocomplete: 'off' });
+    let working = false;
+    let preparing = 0;
+    const validPrice = () => /^\$?\d{1,7}(\.\d{1,2})?$/.test(price.value.trim());
+    files.addEventListener('change', async () => {
+      const list = [...(files.files ?? [])];
+      files.value = '';
+      const bad = [];
+      preparing += 1;
+      out.replaceChildren(notice('info', 'Adding…'));
+      for (const f of list) {
+        const kind = /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm|3gp)$/i.test(f.name) ? 'video' : 'photo';
+        if (picked.filter((p) => p.kind === kind).length >= (kind === 'photo' ? 10 : 2)) { bad.push(`${f.name}: at most ${kind === 'photo' ? '10 photos' : '2 videos'}`); continue; }
+        try {
+          if (kind === 'photo') { const d = await photoData(f); picked.push({ file: f, kind, url: d, data: d }); }
+          else {
+            const frames = [];
+            for (const at of [0.2, 0.6]) { const fr = await videoFrame(f, at); if (fr) frames.push(fr); }
+            picked.push({ file: f, kind, url: URL.createObjectURL(f), frames });
+          }
+          drawThumbs();
+        } catch (e) { bad.push(`${f.name}: ${e.message}`); }
       }
-      files.value = ''; drawThumbs();
+      preparing -= 1;
+      out.replaceChildren(bad.length ? notice('error', h('div', {}, 'Not added:', h('ul', {}, bad.map((b) => h('li', {}, b))))) : '');
+      maybe();
     });
-    const price = h('input', { id: 'mkprice', inputmode: 'decimal', placeholder: '120', autocomplete: 'off' });
-    const note = h('textarea', { id: 'mknote', rows: 2, placeholder: 'Optional: anything the photos do not show (e.g. "works well, bought 2023, pickup only")' });
-    const loc = data.location ? null : h('input', { id: 'mknewloc', placeholder: 'e.g. Scarborough, Toronto, ON' });
-    const out = h('div');
-    const go = h('button', { class: 'primary big' }, '✨ Make the listing');
-    go.addEventListener('click', busy(go, async () => {
-      if (!picked.length) { out.replaceChildren(notice('info', 'Add at least one photo or video of the item.')); return; }
-      if (!price.value.trim()) { price.focus(); out.replaceChildren(notice('info', 'Write the price.')); return; }
-      const ST = window.SocialDeskStudio;
-      const photos = []; const frames = []; const bad = [];
-      out.replaceChildren(notice('info', 'Getting the photos ready…'));
-      for (const p of picked) {
-        if (p.kind === 'photo') {
-          try { photos.push(await ST.shrinkPhoto(p.file.type ? p.file : new File([p.file], p.file.name, { type: 'image/jpeg' }))); } catch { bad.push(p.file.name); }
-        } else {
-          for (const at of [0.2, 0.6]) { const f = await videoFrame(p.file, at); if (f) frames.push(f); }
-        }
-      }
-      if (bad.length) { out.replaceChildren(notice('error', `${bad.join(', ')}: this photo could not be opened here. On iPhone, choose Settings → Camera → Formats → Most Compatible, or send the photo as JPG.`)); return; }
+    async function make() {
+      if (working) return;
+      const photos = picked.filter((p) => p.kind === 'photo').map((p) => p.data);
+      const frames = picked.flatMap((p) => p.frames ?? []);
       const videos = picked.filter((p) => p.kind === 'video');
       if (!photos.length && !frames.length) { out.replaceChildren(notice('error', 'This browser cannot open the video to look at it. Add one photo of the item too.')); return; }
-      out.replaceChildren(notice('info', data.ai_ready ? 'Claude is looking at the item and writing the listing…' : 'Saving…'));
+      working = true; addBtn.classList.add('disabled'); price.disabled = true;
+      out.replaceChildren(notice('info', data.ai_ready ? '✨ Claude is looking at the item and writing the listing…' : 'Saving…'));
       try {
-        const l = await api(`${base}/listings`, { method: 'POST', body: { price: price.value, note: note.value, photos, frames, video_coming: videos.length > 0, ...(loc ? { location: loc.value } : {}) } });
+        const l = await api(`${base}/listings`, { method: 'POST', body: { price: price.value.trim().replace(/^\$/, ''), note: '', photos, frames, video_coming: videos.length > 0, ...(loc ? { location: loc.value } : {}) } });
         for (const [i, v] of videos.entries()) {
           out.replaceChildren(notice('info', `Uploading video ${i + 1} of ${videos.length}…`));
           const res = await fetch(`${base}/listings/${l.id}/video`, { method: 'POST', headers: { 'Content-Type': v.file.type || 'video/quicktime', 'X-CSRF-Token': me.csrf, Accept: 'application/json' }, body: v.file, credentials: 'same-origin' });
           if (!res.ok) { const j = await res.json().catch(() => ({})); alert(`The video was not kept: ${j.error ?? res.status}. The listing is saved.`); }
         }
         location.hash = link(l.id);
-      } catch (e) { out.replaceChildren(notice('error', e.message)); }
-    }));
-    return h('section', { class: 'card compose' }, h('h2', {}, 'New listing'),
-      h('div', { class: 'row' }, addBtn, h('span', { class: 'hint' }, 'Photos from your phone or computer (JPG, PNG, iPhone photos) and up to 2 short videos. Take them in good light: the label, the front, the back and any marks.')),
-      files, thumbs,
-      h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'mkprice' }, 'Price (CAD) *'), price),
-        loc ? h('div', {}, h('label', { for: 'mknewloc' }, '📍 Pickup location * (asked once)'), loc) : null),
-      h('label', { for: 'mknote' }, 'Anything to add? (optional)'), note, micButton(note),
-      h('div', { class: 'row' }, go), out);
+      } catch (e) { out.replaceChildren(notice('error', e.message)); } finally { working = false; addBtn.classList.remove('disabled'); price.disabled = false; }
+    }
+    function maybe() {
+      if (working || preparing || !picked.length) return;
+      if (!validPrice()) { tip.replaceChildren(notice('info', price.value.trim() ? 'Price: digits only, e.g. 120 or 120.50.' : '💲 Now write the price. Claude starts as soon as it is there.')); return; }
+      if (loc && !loc.value.trim()) { tip.replaceChildren(notice('info', '📍 Write your pickup location once (it is kept for the next listings).')); return; }
+      tip.replaceChildren();
+      make();
+    }
+    let timer = null;
+    for (const el of [price, loc].filter(Boolean)) {
+      el.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(maybe, 1000); });
+      el.addEventListener('change', () => { clearTimeout(timer); maybe(); });
+    }
+    return h('section', { class: 'card compose' }, h('h2', {}, 'New listing: photos and price'),
+      h('p', { class: 'hint' }, 'Add photos (any photo from your phone or computer) or a short video, and write the price. Claude then writes the title, category, condition and description by itself.'),
+      h('div', { class: 'mk-top' }, h('div', {}, addBtn, files), h('div', { class: 'mk-price' }, h('label', { for: 'mkprice' }, '💲 Price (CAD)'), price),
+        loc ? h('div', { class: 'mk-price' }, h('label', { for: 'mknewloc' }, '📍 Pickup location (asked once)'), loc) : null),
+      thumbs, out, tip);
   }
 
   async function listingPage({ company, main }, data, l, base, link) {
