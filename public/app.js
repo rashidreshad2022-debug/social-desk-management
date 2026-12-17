@@ -1691,7 +1691,7 @@
       if (v.status !== 'done') return card;
       const before = baseLen(v);
       const R = v.removed ?? {};
-      const removed = [['Pauses', R.pauses], ['Ums', R.fillers], ['Repeated words', R.repeats], ['Sounds', R.sounds], ['Parts you named', R.asked]].filter(([, s]) => s > 0);
+      const removed = [['Pauses', R.pauses], ['Ums', R.fillers], ['Repeated words', R.repeats], ['Sounds', R.sounds], ['Parts you named', R.asked]].filter(([, s]) => s >= 0.5);
       if (v.message) add(card, notice('warn', v.message));
       const vurl = `${eb}/versions/${v.id}/video`;
       const player = h('video', { controls: true, preload: 'metadata', playsinline: true, src: vurl, class: 've-player', id: `vv-${v.id}` },
