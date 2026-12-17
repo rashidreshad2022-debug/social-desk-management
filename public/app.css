@@ -301,3 +301,18 @@ pre.caption { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; mar
 .lib-item img { background: #eef1f5; }
 .pic-test { max-width: 320px; width: 100%; border-radius: 10px; display: block; margin-top: 8px; }
 .steps { padding-left: 20px; } .steps li { margin: 4px 0; }
+
+/* Marketplace */
+.mk-loc .row { gap: 10px; align-items: center; flex-wrap: wrap; }
+.mk-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.mk-thumb { position: relative; width: 96px; height: 96px; border-radius: 10px; overflow: hidden; background: #f3f4f6; }
+.mk-thumb img, .mk-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.mk-x { position: absolute; top: 4px; right: 4px; min-width: 0; padding: 0 7px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; border: 0; }
+.mk-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.mk-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 14px; background: #fff; color: inherit; text-decoration: none; }
+.mk-card img, .mk-nopic { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #f3f4f6; display: grid; place-items: center; font-size: 32px; }
+.mk-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 12px 0; }
+.mk-gallery figure { margin: 0; }
+.mk-gallery img, .mk-gallery video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #000; }
+.mk-copy { gap: 6px; flex-wrap: wrap; display: inline-flex; }
+.mk-fb { border: 2px solid #1877f2; }

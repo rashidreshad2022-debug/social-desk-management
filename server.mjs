@@ -15,6 +15,7 @@ import { overview } from './lib/overview.mjs';
 import { handleTasks } from './lib/tasks.mjs';
 import { handlePosts } from './lib/posts.mjs';
 import { handleServices, canvaCallback } from './lib/services.mjs';
+import { handleMarket, mediaBytes, addVideo, MAX_VIDEO } from './lib/market.mjs';
 import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
@@ -28,7 +29,7 @@ const MODULES = [
   { key: 'website', name: 'Website Content Management', state: 'planned', phase: 2 },
   { key: 'email', name: 'Email Desk', state: 'live', phase: 3 },
   { key: 'posts', name: 'Posts & Scheduling', state: 'live', phase: 3 },
-  { key: 'marketplace', name: 'Marketplace', state: 'planned', phase: 3 },
+  { key: 'marketplace', name: 'Marketplace', state: 'live', phase: 3 },
   { key: 'video', name: 'Video Editing', state: 'planned', phase: 3 },
 ];
 
@@ -109,7 +110,9 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new HttpError(403, 'Cross-site request refused.');
     const sessionToken = cookies(req).sd_session;
     const user = auth.sessionUser(db, sessionToken);
-    const json = req.method === 'GET' ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
+    // A phone video for a listing comes as the raw file, not JSON.
+    const videoUpload = req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/marketplace\/listings\/[0-9a-f-]{36}\/video$/.test(path);
+    const json = req.method === 'GET' || videoUpload ? {} : await body(req, path.endsWith('/logo') ? 8_000_000 : /\/marketplace(\/|$)/.test(path) ? 6_000_000 : /\/posts(\/|$)/.test(path) ? 1_200_000 : 300_000);
 
     // ---- Public endpoints -------------------------------------------------------------------
     if (path === '/api/login' && req.method === 'POST') {
@@ -264,6 +267,23 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       if (!r) throw new HttpError(404, 'Photo not found.');
       res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=86400' });
       return res.end(Buffer.from(r.bytes));
+    }
+    const lmedia = sub.match(/^\/marketplace\/listings\/([0-9a-f-]{36})\/media\/([0-9a-f-]{36})$/);
+    if (lmedia && req.method === 'GET') {
+      const r = mediaBytes(db, cid, lmedia[1], lmedia[2]);
+      if (!r) throw new HttpError(404, 'Not found.');
+      res.writeHead(200, { 'Content-Type': r.mime, 'Cache-Control': 'private, max-age=86400', 'Content-Disposition': 'inline' });
+      return res.end(Buffer.from(r.bytes));
+    }
+    if (videoUpload) {
+      const chunks = []; let size = 0;
+      for await (const c of req) { size += c.length; if (size > MAX_VIDEO) throw new HttpError(413, 'The video is too large (50 MB at most). Record a shorter clip.'); chunks.push(c); }
+      return send(201, addVideo(db, { company, user, lid: path.split('/').at(-2), type: req.headers['content-type'], bytes: Buffer.concat(chunks) }));
+    }
+    if (sub.startsWith('/marketplace')) {
+      const r = await handleMarket({ db, env, user, company, sub, method: req.method, json });
+      if (r === undefined) throw new HttpError(404, 'Not found.');
+      return send(200, r);
     }
     if (sub.startsWith('/connections')) {
       const r = await handleServices({ db, env, user, company, sub, method: req.method, json, base: baseOf(req) });
