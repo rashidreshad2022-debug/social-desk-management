@@ -992,6 +992,7 @@
         h('div', { class: 'row' }, connect, h('span', { class: 'hint' }, 'Google asks you to allow access. Social Desk reads, drafts and sends only when you press Send. You can disconnect at any time.')))
         : h('p', { class: 'hint' }, 'Only an owner or admin connects mailboxes.')));
     add(main, await canvaCard(company, isAdmin));
+    add(main, await videoEditorCard(company, isAdmin));
     add(main, await pictureCard(company, isAdmin));
     add(main, h('section', { class: 'card' }, h('h2', {}, 'Other connections'), h('ul', { class: 'links' },
       h('li', {}, h('div', { class: 'spacer' }, h('strong', {}, 'Claude AI (drafting)'), h('div', { class: 'hint' }, st.ai_ready ? 'On: reply drafts and Write with AI use Claude.' : 'Off: drafts use templates. The server owner adds an Anthropic API key to switch it on.')), h('span', { class: `badge ${st.ai_ready ? 'live' : 'planned'}` }, st.ai_ready ? 'On' : 'Off')),
@@ -1030,6 +1031,42 @@
         st.connected ? null : h('p', { class: 'hint' }, 'Press Connect Canva, sign in to Canva and press Allow. You come back here when it is done.'),
         out)
         : h('p', { class: 'hint' }, 'Only an owner or admin connects Canva.'));
+  }
+
+  // Video editor: the company's own Auphonic (any language) and/or Descript (English and other Latin-alphabet
+  // languages) account. With one connected, the automatic video edit is made there and comes back here.
+  async function videoEditorCard(company, isAdmin) {
+    const base = `/api/companies/${company.id}/connections`;
+    const st = (await api(base)).video;
+    const on = st.auphonic.connected || st.descript.connected;
+    const one = (k, name, where, what) => {
+      const s = st[k], out = h('div');
+      const key = h('input', { type: 'password', id: `ve-key-${k}`, autocomplete: 'off', placeholder: `${name} API key` });
+      const save = h('button', { class: 'primary' }, s.connected ? 'Change key' : `Connect ${name}`);
+      save.addEventListener('click', busy(save, async () => {
+        out.replaceChildren(notice('info', `Checking the key with ${name}…`));
+        try { await api(`${base}/video/${k}`, { method: 'PUT', body: { key: key.value } }); render(); } catch (e) { out.replaceChildren(notice('error', e.message)); }
+      }));
+      const disc = h('button', { class: 'danger' }, 'Disconnect');
+      disc.addEventListener('click', busy(disc, async () => { if (!confirm(`Disconnect ${name}? Social Desk forgets the key. Your ${name} account is not changed.`)) return; await api(`${base}/video/${k}`, { method: 'DELETE' }); render(); }));
+      return h('div', { class: 've-editor' },
+        h('div', { class: 'row' }, h('h3', { class: 'spacer' }, name), h('span', { class: `badge ${s.connected ? 'live' : 'planned'}` }, s.connected ? 'On' : 'Off')),
+        h('p', { class: 'hint' }, what),
+        s.connected ? h('p', {}, `Connected since ${when(s.connected_at)}${s.account && s.account !== 'connected' ? ` (${s.account})` : ''}${s.hours_left != null ? ` · ${s.hours_left} h left this month` : ''}.`) : null,
+        isAdmin ? h('div', {},
+          h('label', { for: `ve-key-${k}` }, `${name} API key`), key,
+          h('p', { class: 'hint' }, where),
+          h('div', { class: 'row' }, save, s.connected ? disc : null), out) : null);
+    };
+    return h('section', { class: 'card', id: 'video-editor-service' },
+      h('div', { class: 'row' }, h('h2', { class: 'spacer' }, 'Video editor (automatic editing)'), h('span', { class: `badge ${on ? 'live' : 'planned'}` }, on ? 'On' : 'Off')),
+      h('p', { class: 'hint' }, 'Connect an outside video editor with your own account. Claude listens to the video and decides what to remove (sentences said twice, false starts, long pauses between sentences); the editor cuts it, removes “um/uh” and coughs, cleans the background noise and evens out the voice. The finished video comes back to Video Editing, ready to watch and download. Nothing is posted anywhere. Without one, the video is edited on this server.'),
+      !st.can_store && isAdmin ? notice('warn', 'This server cannot store keys yet: the server owner sets SD_SECRET_KEY (see README).') : null,
+      one('auphonic', 'Auphonic', 'Free for 2 hours of video a month (free videos get a short Auphonic jingle). Sign up at auphonic.com, then Account settings → API keys → create a key, and paste it here.',
+        'Works in every language, Persian, Dari and Pashto included: it listens to the sound itself. Used for every automatic edit when connected.'),
+      one('descript', 'Descript', 'Descript has a free plan with a few media minutes; editing uses its AI credits. In Descript: Settings → API tokens → Create token, and paste it here.',
+        'Its AI editor (Underlord) edits English and other Latin-alphabet languages only, so it is used just for those videos; Persian and Pashto videos go to Auphonic or are edited here.'),
+      isAdmin ? null : h('p', { class: 'hint' }, 'Only an owner or admin connects a video editor.'));
   }
 
   // Picture service: real-looking photos for posts from FLUX on the company's own (free) Cloudflare account.
@@ -1512,6 +1549,7 @@
       });
       add(main, h('section', { class: 'card ve-up' }, h('div', { class: 'row' }, pick, input, h('span', { class: 'hint spacer' }, `MP4, MOV and other video files, up to ${data.max_hours} hours and ${vsize(data.max_bytes)}.`)),
         h('label', { class: 'row ve-check', for: 've-auto' }, auto, h('span', {}, h('strong', {}, 'Edit it automatically'), ' — Claude watches and listens to the whole video and edits it by itself, like a professional editor: long pauses between sentences, um and uh, words and sentences said twice, false starts and noises are taken out. You get the finished video to watch and download.')),
+        h('p', { class: 'hint' }, 'Want a professional outside editor to do the cutting? Connect Auphonic (any language, free 2 h a month) or Descript (English) under ', h('a', { href: `#/c/${company.id}/connections` }, 'Connections → Video editor'), '; the automatic edit then goes there and comes back here.'),
         h('details', {}, h('summary', {}, 'Something extra? (optional)'), h('div', { class: 'row' }, instr, micButton(instr))), bar, out));
     }
     add(main, h('h2', {}, 'Your videos'), data.edits.length ? h('ul', { class: 'card plain ve-list' }, data.edits.map((e) => h('li', {}, h('a', { href: link(e.id) },
@@ -1680,7 +1718,8 @@
       const card = h('section', { class: 'card ve-ver' });
       const head = h('div', { class: 'row' }, h('h3', { class: 'spacer' }, `Version ${v.n}`, h('span', { class: 'hint' }, v.base_n ? ` · changes to version ${v.base_n}` : ' · from the original')),
         h('span', { class: `badge ${VSTAT[v.status][1]}` }, VSTAT[v.status][0]));
-      add(card, head, h('blockquote', { class: 'mk-quote' }, /^Edit this video completely on your own/.test(v.instruction) ? '🤖 Edited automatically by Claude, like a professional editor' : v.instruction), v.summary && v.source !== 'hand' ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
+      add(card, head, h('blockquote', { class: 'mk-quote' }, /^Edit this video completely on your own/.test(v.instruction) ? '🤖 Edited automatically by Claude, like a professional editor' : v.instruction), v.summary && v.source !== 'hand' ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null,
+        v.editor ? h('p', { class: 've-by' }, `🎬 Cut and cleaned by ${v.editor.name} with your account`, v.editor.said ? h('span', { class: 'hint' }, ` — ${v.editor.said}`) : null) : null);
       if (v.notes) add(card, notice('warn', v.notes));
       if (['queued', 'rendering'].includes(v.status)) {
         add(card, h('progress', { id: `vp-${v.id}`, max: '1', value: String(v.progress), class: 've-bar' }), h('p', { id: `vm-${v.id}`, class: 'hint' }, v.message),
