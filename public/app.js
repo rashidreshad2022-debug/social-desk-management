@@ -1454,8 +1454,8 @@
       x.send(blob);
     });
   }
-  async function uploadVideo(base, file, chunk, show) {
-    const ed = await api(`${base}/uploads`, { method: 'POST', body: { name: file.name, size: file.size } });
+  async function uploadVideo(base, file, chunk, show, opts = {}) {
+    const ed = await api(`${base}/uploads`, { method: 'POST', body: { name: file.name, size: file.size, ...opts } });
     let at = 0;
     const started = Date.now();
     while (at < file.size) {
@@ -1486,30 +1486,33 @@
     const data = await api(base);
     if (r.rest[0]) { await videoPage(ctx, data, base, link, r.rest[0]); return; }
     add(main, h('div', { class: 'row page-head' }, h('div', { class: 'spacer' }, h('h1', {}, 'Video Editing'),
-      h('p', { class: 'sub-title' }, `Upload a video you recorded on your phone or camera — from 20 seconds up to ${data.max_hours} hours. Tell Claude how to edit it, in your own words: remove empty pauses, ums and words said twice, background noise, car horns, laughter, or any part you name. Watch the new version here, download it, or ask for more changes. Your original is always kept.`))));
+      h('p', { class: 'sub-title' }, `Upload a video you recorded on your phone or camera — from 20 seconds up to ${data.max_hours} hours. Claude edits it by itself, with no work from you: it finds and removes long pauses between sentences, um and uh, words and sentences said twice, false starts and disturbing sounds. Then watch the finished video here and download it. Your original is always kept.`))));
     if (!data.ffmpeg) add(main, notice('warn', 'Video editing needs ffmpeg on the server. The server owner installs it once (see the README, “Video Editing”). Until then videos cannot be uploaded.'));
-    else if (!data.stt) add(main, notice('info', 'Pauses, noise clean-up and cuts by time work now. Removing ums and repeated words, and subtitles, need the words of the video: the server owner switches on speech-to-text (see the README, “Video Editing”).'));
+    else if (!data.stt) add(main, notice('warn', 'Speech-to-text is not set up on this server yet, so the automatic edit can only shorten pauses and clean the sound. To find ums, repeated words and sentences, the server owner runs “npm run speech:setup” once (see the README, “Video Editing”).'));
     if (data.can_write && data.ffmpeg) {
       const input = h('input', { type: 'file', accept: 'video/*,.mov,.mp4,.m4v,.mkv,.avi,.mts,.3gp,.webm', class: 'mk-file', id: 'vefile' });
       const pick = h('label', { for: 'vefile', class: 'mk-pick', role: 'button', tabindex: '0' }, '🎬 Upload a video');
       pick.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
       const bar = h('progress', { max: '1', value: '0', class: 've-bar', hidden: true });
       const out = h('div', { 'aria-live': 'polite' });
-      const instr = h('textarea', { id: 'veinstr0', rows: '3', placeholder: 'Optional: say now how to edit it, e.g. “Remove the empty pauses and the ums, and add English subtitles.” Claude starts as soon as the upload is done.' });
+      const instr = h('textarea', { id: 'veinstr0', rows: '2', placeholder: 'Nothing to write: Claude edits it by itself. Only if you want something extra, e.g. “also add English subtitles” or “make it vertical for TikTok”.' });
+      const auto = h('input', { type: 'checkbox', id: 've-auto', checked: true });
       input.addEventListener('change', async () => {
         const f = input.files[0];
         if (!f) return;
         if (f.size > data.max_bytes) { out.replaceChildren(notice('error', `This video is ${vsize(f.size)}. The most this server takes is ${vsize(data.max_bytes)}.`)); return; }
         pick.classList.add('disabled'); bar.hidden = false;
         try {
-          const ed = await uploadVideo(base, f, data.chunk, (p, msg) => { bar.value = p; out.replaceChildren(notice('info', msg)); });
-          if (instr.value.trim()) sessionStorage.setItem(`ve-wait-${ed.id}`, instr.value.trim());
+          const extra = instr.value.trim();
+          const ed = await uploadVideo(base, f, data.chunk, (p, msg) => { bar.value = p; out.replaceChildren(notice('info', msg)); },
+            { auto: auto.checked, instruction: extra ? `${extra}\n\nAnd edit the whole video on your own as a professional editor: shorten long pauses between sentences, remove ums, repeated words and sentences, false starts and noises.` : '' });
           location.hash = link(ed.id);
         } catch (e) { out.replaceChildren(notice('error', `${e.message} Nothing was saved; choose the video again.`)); pick.classList.remove('disabled'); bar.hidden = true; }
         input.value = '';
       });
       add(main, h('section', { class: 'card ve-up' }, h('div', { class: 'row' }, pick, input, h('span', { class: 'hint spacer' }, `MP4, MOV and other video files, up to ${data.max_hours} hours and ${vsize(data.max_bytes)}.`)),
-        h('label', { for: 'veinstr0' }, 'How should Claude edit it? (you can also say it after the upload)'), h('div', { class: 'row' }, instr, micButton(instr)), bar, out));
+        h('label', { class: 'row ve-check', for: 've-auto' }, auto, h('span', {}, h('strong', {}, 'Edit it automatically'), ' — Claude watches and listens to the whole video and edits it by itself, like a professional editor: long pauses between sentences, um and uh, words and sentences said twice, false starts and noises are taken out. You get the finished video to watch and download.')),
+        h('details', {}, h('summary', {}, 'Something extra? (optional)'), h('div', { class: 'row' }, instr, micButton(instr))), bar, out));
     }
     add(main, h('h2', {}, 'Your videos'), data.edits.length ? h('ul', { class: 'card plain ve-list' }, data.edits.map((e) => h('li', {}, h('a', { href: link(e.id) },
       h('div', { class: 'row' }, h('strong', { class: 'spacer' }, e.title), h('span', { class: `badge ${VSTAT[e.status][1]}` }, VSTAT[e.status][0])),
@@ -1677,7 +1680,7 @@
       const card = h('section', { class: 'card ve-ver' });
       const head = h('div', { class: 'row' }, h('h3', { class: 'spacer' }, `Version ${v.n}`, h('span', { class: 'hint' }, v.base_n ? ` · changes to version ${v.base_n}` : ' · from the original')),
         h('span', { class: `badge ${VSTAT[v.status][1]}` }, VSTAT[v.status][0]));
-      add(card, head, h('blockquote', { class: 'mk-quote' }, v.instruction), v.summary && v.source !== 'hand' ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
+      add(card, head, h('blockquote', { class: 'mk-quote' }, /^Edit this video completely on your own/.test(v.instruction) ? '🤖 Edited automatically by Claude, like a professional editor' : v.instruction), v.summary && v.source !== 'hand' ? h('p', {}, v.summary, v.source !== 'ai' ? h('span', { class: 'hint' }, ' (simple rules: Claude is not switched on)') : null) : null);
       if (v.notes) add(card, notice('warn', v.notes));
       if (['queued', 'rendering'].includes(v.status)) {
         add(card, h('progress', { id: `vp-${v.id}`, max: '1', value: String(v.progress), class: 've-bar' }), h('p', { id: `vm-${v.id}`, class: 'hint' }, v.message),
@@ -1688,7 +1691,7 @@
       if (v.status !== 'done') return card;
       const before = baseLen(v);
       const R = v.removed ?? {};
-      const removed = [['Pauses', R.pauses], ['Ums', R.fillers], ['Repeated words', R.repeats], ['Sounds', R.sounds], ['Parts you named', R.asked]].filter(([, s]) => s > 0);
+      const removed = [['Pauses', R.pauses], ['Ums', R.fillers], ['Repeated words', R.repeats], ['Sounds', R.sounds], ['Parts you named', R.asked]].filter(([, s]) => s >= 0.5);
       if (v.message) add(card, notice('warn', v.message));
       const vurl = `${eb}/versions/${v.id}/video`;
       const player = h('video', { controls: true, preload: 'metadata', playsinline: true, src: vurl, class: 've-player', id: `vv-${v.id}` },
@@ -1701,7 +1704,7 @@
       finishChips(v.finish),
       h('div', { class: 've-dl' }, h('a', { class: 'button-link primary big', href: `${vurl}?download=1`, download: '' }, `⬇ Download to your computer (MP4, ${vsize(v.size)})`),
         v.subtitles.map((s) => h('a', { class: 'button-link', href: `${eb}/versions/${v.id}/subtitles?lang=${encodeURIComponent(s.lang)}` }, `⬇ Subtitles: ${s.lang} (.srt)`))));
-      if (data.can_write) add(card, proTools(v, player));
+      if (data.can_write) add(card, h('details', { class: 've-optional' }, h('summary', {}, '🛠 Change it yourself (optional): timeline, text, shape, music'), proTools(v, player)));
       if (data.can_write) {
         const ta = h('textarea', { id: `ve-more-${v.id}`, rows: '2', placeholder: 'Not quite right? e.g. “At 12:30 to 12:45 cut this part.” “At 30:10 there is a horn, make it silent.” “Add Pashto subtitles.”' });
         const at = h('button', { type: 'button', title: 'Writes the time where the video is now' }, '⏱ Add the time of the video');
@@ -1740,7 +1743,11 @@
             h('li', {}, `🔇 Pauses longer than 0.7 s: ${a.pauses ?? 0}${a.pause_seconds ? ` (together ${vfmt(a.pause_seconds)})` : ''}`),
             h('li', {}, a.transcript ? `🗣 Words found: ${a.words || a.segments}${a.language ? ` · language: ${a.language}` : ''}${a.transcript_file ? ` · from ${a.transcript_file}` : ''}` : '🗣 Words: not available (speech-to-text is not switched on, or nobody speaks)')) : null,
           ed.status === 'ready' && data.can_write ? extrasBox() : null));
-        if (data.can_write && ['ready', 'analysing'].includes(ed.status)) add(main, editBox());
+        if (ed.auto_pending && ed.status === 'analysing') add(main, notice('info', '🤖 Automatic edit: Claude is listening to the whole video now. Then it edits it by itself — nothing to do. You can close this page and come back.'));
+        if (data.can_write && ['ready', 'analysing'].includes(ed.status) && !ed.auto_pending) {
+          const box = editBox();
+          add(main, ed.versions.length ? h('details', { class: 'card ve-optional' }, h('summary', {}, '✏️ Want something different? Tell Claude (optional)'), box) : box);
+        }
       }
       if (ed.versions.length) add(main, h('h2', { id: 've-versions' }, 'Edited versions'), ed.versions.map(versionCard));
       if (data.can_write) {

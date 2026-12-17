@@ -78,7 +78,10 @@ Besides title, price, category, condition, description, brand and location, each
 
 ## Video Editing
 
-Upload a video recorded on a phone or camera — from a few seconds up to 4 hours — and tell Claude how to edit it in your own words (type it or use 🎤). Then watch the new version on the page, download the MP4, or ask for another change.
+Upload a video recorded on a phone or camera — from a few seconds up to 4 hours. **Claude edits it by itself, with no work from you**: as soon as the upload is done it listens to the whole video, then makes the finished version — long pauses between sentences shortened to a natural breath (0.4 s between sentences, 0.18 s inside a sentence), um and uh removed, words and sentences said twice and false starts removed (the better, complete take stays), coughs and noises removed, the sound cleaned. Watch it on the page and download the MP4. You can still ask for changes in your own words or change it yourself, but you never have to.
+
+- **How it finds what to cut**: the speech-to-text gives every word with its time; repeated words and sentences (up to 14 words, also when the first take stops in the middle of a word) and filler words are cut by rule; voice between two words that the speech-to-text did not write down (Whisper leaves most ums out) is cut too; Claude then reads the whole transcript like an editor and cuts restarted sentences, false starts and asides such as “wait, let me start again”.
+- **Speech-to-text in one command**: `npm run speech:setup` builds [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and downloads the Whisper “small” model (good for Persian, Dari, Pashto, Arabic and English) into `./speech`. Social Desk finds it by itself — no setting. Use `npm run speech:setup -- base` for a smaller server or `-- large-v3-turbo` for the best quality. Without speech-to-text the automatic edit can only shorten pauses and clean the sound.
 
 - **Upload**: the browser sends the file in 32 MB pieces, retrying a piece up to three times, so long videos survive a weak connection. The original is kept unchanged on the server; every version is made again from it, so later rounds lose no quality.
 - **What Claude can do** (the instruction becomes an exact edit plan; without Claude, simple word rules in English and Persian/Dari read the instruction):

@@ -43,8 +43,8 @@ class Browser {
 }
 let alice, vic, bob, co;
 
-async function upload(who, name, bytes) {
-  const s = await who.req('POST', `/api/companies/${co}/video/uploads`, { name, size: bytes.length });
+async function upload(who, name, bytes, extra = { auto: false }) {
+  const s = await who.req('POST', `/api/companies/${co}/video/uploads`, { name, size: bytes.length, ...extra });
   if (s.status !== 200) return s;
   const half = Math.ceil(bytes.length / 2);
   const p1 = await who.req('POST', `/api/companies/${co}/video/${s.data.id}/chunk?offset=0`, undefined, { body: bytes.subarray(0, half), headers: { 'Content-Type': 'application/octet-stream' } });
@@ -108,7 +108,7 @@ test('the cut list: times, pauses, ums, repeated words, plans by rules, subtitle
   assert.equal(fa.remove_sounds, true);
   assert.equal(fa.subtitles.language, 'English');
   const e = C.buildEdit({ duration: 20, analysis: { silences: [[5, 7]], words: w, segments: [] }, plan: C.cleanPlan({ ...p, cuts: [], mutes: [] }, 20) });
-  assert.equal(e.removed.pauses, 1.8);
+  assert.equal(e.removed.pauses, 1.6); // a 2 s pause after the last sentence becomes a 0.4 s breath
   assert.match(C.srt(C.captions(e.keeps, { words: w })), /I told you ok/);
   const t = C.parseTranscript('1\n00:00:01,000 --> 00:00:02,500\nHello there\n\n2\n00:00:03,000 --> 00:00:04,000\n[laughter]\n');
   assert.equal(t.segments.length, 2);
@@ -169,9 +169,9 @@ test('upload in pieces, Claude edits, watch, download, subtitles, a second round
   const v1 = ed.versions[0];
   assert.equal(v1.status, 'done', v1.message);
   assert.equal(v1.source, 'ai');
-  assert.equal(v1.removed.pauses, 3.5);
+  assert.equal(v1.removed.pauses, 3.6); // two 2 s pauses inside sentences become 0.18 s each
   assert.ok(v1.removed.fillers > 0.4);
-  assert.ok(v1.duration < 8.5 && v1.duration > 7, `new length ${v1.duration}`);
+  assert.ok(v1.duration < 8.5 && v1.duration > 5.5, `new length ${v1.duration}`);
   assert.deepEqual(v1.subtitles.map((x) => x.lang), ['English', 'Spoken language']);
   // Watch (range request) and download.
   const part = await alice.req('GET', `/api/companies/${co}/video/${up.id}/versions/${v1.id}/video`, undefined, { headers: { Range: 'bytes=0-99' } });
@@ -245,4 +245,21 @@ test('upload in pieces, Claude edits, watch, download, subtitles, a second round
   assert.equal((await alice.req('DELETE', `/api/companies/${co}/video/${up.id}`)).status, 200);
   assert.equal(existsSync(join(vdir, co, up.id)), false);
   assert.deepEqual(readdirSync(join(vdir, co)), []);
+});
+
+test('fully automatic: upload, and Claude edits it with no instruction and no clicks', { skip }, async () => {
+  const before = asked.length;
+  const up = await upload(alice, 'Auto talk.mp4', readFileSync(clip), {});
+  assert.equal(up.status, 200);
+  await idle();
+  const ed = (await alice.req('GET', `/api/companies/${co}/video/${up.id}`)).data;
+  assert.equal(ed.versions.length, 1);
+  const v = ed.versions[0];
+  assert.equal(v.status, 'done', v.message);
+  assert.match(v.instruction, /on your own/);
+  assert.ok(v.duration < ed.duration - 3, `${ed.duration} -> ${v.duration}`);
+  assert.ok(v.removed.pauses > 3);
+  const prompt = asked.slice(before).map((b) => b.messages[0].content).join('');
+  assert.match(prompt, /Edit this video completely on your own/);
+  await alice.req('DELETE', `/api/companies/${co}/video/${up.id}`);
 });
