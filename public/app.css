@@ -371,3 +371,5 @@ span.label { display: block; font-size: .9em; margin-bottom: 4px; }
 .ve-extras { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line, #eee); }
 .mk-pick.small { padding: 6px 12px; font-size: .95em; }
 .ve-player { max-height: 70vh; background: #000; }
+.ve-optional > summary { cursor: pointer; font-weight: 600; padding: 6px 0; color: var(--muted, #555); }
+.ve-optional .ve-ask { box-shadow: none; border: 0; padding: 0; }
