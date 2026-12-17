@@ -65,6 +65,11 @@ function fakeCanva() {
         if (polls % 2 === 1) return sse({ content: [{ type: 'text', text: '{"status":"PENDING"}' }] });
         return sse({ content: [{ type: 'resource_link', uri: 'https://www.canva.com/M/abc123', name: 'image' }, { type: 'image', data: PNG, mimeType: 'image/png' }, { type: 'text', text: '{"status":"SUCCESS"}' }] });
       }
+      if (m.params.name === 'create-video') return sse({ content: [{ type: 'text', text: JSON.stringify({ job_id: 'vid-1', continuation_token: 'c1', status: 'in_progress', polling_policy: { wait_seconds: 20, instructions: 'Your video is being made.' } }) }] });
+      if (m.params.name === 'get-video-generation-status') {
+        if (m.params.arguments.continuation_token === 'c1') return sse({ content: [{ type: 'text', text: JSON.stringify({ job_id: 'vid-1', continuation_token: 'c2', status: 'in_progress', polling_policy: { wait_seconds: 30 } }) }] });
+        return sse({ content: [{ type: 'text', text: JSON.stringify({ job_id: 'vid-1', status: 'completed', video: { id: 'V1', view_url: 'https://www.canva.com/v/V1', download_url: 'https://export.canva.com/V1.mp4?sig=1' } }) }] });
+      }
       return sse({ isError: true, content: [{ type: 'text', text: 'unknown tool' }] });
     }
     json({ error: 'not found' }, 404);
@@ -149,9 +154,44 @@ test('Canva: the company signs in to its own Canva account and posts get real-lo
   assert.equal(tokenN, before + 1);
   assert.equal(log.token.at(-1).grant_type, 'refresh_token');
 
+  // Video: the plan becomes Canva's production specification; the page asks how it goes until it is ready.
+  log.tools.length = 0;
+  assert.equal((await sara.req('POST', `/api/companies/${co}/posts/video`, { post: '' })).status, 400);
+  const v = await sara.req('POST', `/api/companies/${co}/posts/video`, { post: 'Our recruiters help newcomers find their first job in Canada.', format: 'story' });
+  assert.equal(v.status, 200);
+  assert.equal(v.data.job_id, 'vid-1');
+  assert.equal(v.data.state, 'working');
+  assert.equal(v.data.wait_seconds, 20);
+  const cv = log.tools.find((x) => x.name === 'create-video').arguments;
+  const sp = cv.production_spec;
+  assert.equal(sp.blueprint.id, 'generic');
+  assert.deepEqual(sp.output, { engine: 'h3max', aspect_ratio: '9:16', duration_seconds: 15, resolution: '768p' });
+  assert.equal(cv.video_generation_confirmed, undefined);
+  assert.equal(sp.audio.mode, 'none');
+  assert.equal(sp.storyboard.length, 4);
+  assert.equal(sp.storyboard[0].start_ms, 0);
+  assert.equal(sp.storyboard.at(-1).end_ms, 15000);
+  for (let i = 1; i < 4; i += 1) assert.equal(sp.storyboard[i].start_ms, sp.storyboard[i - 1].end_ms);
+  assert.ok(sp.storyboard.every((x) => x.dialogue === '' && x.reference_ids[0] === 'person'));
+  assert.equal(sp.reference_images[0].role, 'presenter');
+  assert.equal(sp.reference_images[0].subject_kind, 'fictional');
+  assert.deepEqual(sp.brief.verified_claims, []);
+  assert.match(sp.brief.objective, /newcomers find their first job/);
+  const s1 = await sara.req('POST', `/api/companies/${co}/posts/video/status`, { job_id: 'vid-1', continuation_token: 'c1' });
+  assert.equal(s1.data.state, 'working');
+  assert.equal(s1.data.continuation_token, 'c2');
+  assert.equal(s1.data.wait_seconds, 30);
+  const s2 = await sara.req('POST', `/api/companies/${co}/posts/video/status`, { job_id: 'vid-1', continuation_token: 'c2' });
+  assert.equal(s2.data.state, 'done');
+  assert.equal(s2.data.view_url, 'https://www.canva.com/v/V1');
+  assert.equal(s2.data.download_url, 'https://export.canva.com/V1.mp4?sig=1');
+  assert.equal((await sara.req('POST', `/api/companies/${co}/posts/video/status`, { job_id: 'bad id!', continuation_token: 'c2' })).status, 400);
+
   // Disconnect forgets the sign-in; the audit log records each step.
   assert.equal((await sara.req('DELETE', `${c}/canva`)).status, 403);
   assert.equal((await alice.req('DELETE', `${c}/canva`)).data.canva.connected, false);
   const acts = server.db.prepare("SELECT action FROM audit_events WHERE action LIKE 'connection.canva.%' ORDER BY created_at").all().map((r) => r.action);
   assert.deepEqual(acts, ['connection.canva.connect', 'connection.canva.test', 'connection.canva.disconnect']);
+  // With Canva disconnected, a video cannot start.
+  assert.equal((await sara.req('POST', `/api/companies/${co}/posts/video`, { post: 'x' })).status, 409);
 });

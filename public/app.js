@@ -1165,6 +1165,45 @@
       })));
   }
 
+  // A real-looking video (people moving, music, no words) from the company's own Canva account. Canva takes a
+  // few minutes: the page asks how it is going as often as Canva says, and stops after 20 minutes.
+  function canvaVideoBox({ company, base, ready, post }) {
+    const box = h('section', { class: 'cv-video' });
+    const head = h('div', { class: 'row' }, h('h3', { class: 'spacer' }, '🎬 Real-looking video with Canva'));
+    if (!ready) {
+      box.append(head, h('p', { class: 'hint' }, 'Connect your own Canva account to make a short real-looking video for this post (people moving, music, no words in the picture). ', h('a', { href: `#/c/${company.id}/connections` }, 'Connect Canva')));
+      return box;
+    }
+    const out = h('div');
+    const fmt = h('select', { 'aria-label': 'Video shape' }, h('option', { value: 'story' }, 'Vertical 9:16 (Reels, Stories, TikTok)'), h('option', { value: 'wide' }, 'Wide 16:9 (Facebook, LinkedIn, YouTube)'));
+    const btn = h('button', { class: 'primary' }, 'Make the video');
+    const result = (r) => h('div', { class: 'row' },
+      r.view_url ? h('a', { class: 'button-link primary', href: r.view_url, target: '_blank', rel: 'noopener' }, 'Open the video in Canva') : null,
+      r.download_url ? h('a', { class: 'button-link', href: r.download_url, target: '_blank', rel: 'noopener' }, 'Download the video') : null,
+      r.preview_url && !r.download_url ? h('a', { class: 'button-link', href: r.preview_url, target: '_blank', rel: 'noopener' }, 'Watch a preview') : null,
+      !r.view_url && r.projects_url ? h('a', { class: 'button-link', href: r.projects_url, target: '_blank', rel: 'noopener' }, 'Open your Canva projects') : null);
+    btn.addEventListener('click', busy(btn, async () => {
+      const words = post().trim();
+      if (!words) { out.replaceChildren(notice('info', 'Write the post first.')); return; }
+      out.replaceChildren(notice('info', 'Claude is planning the video and Canva is starting it…'));
+      let job;
+      try { job = await api(`${base}/video`, { method: 'POST', body: { post: words.slice(0, 1500), format: fmt.value } }); } catch (e) { out.replaceChildren(notice('error', e.message)); return; }
+      const started = Date.now();
+      let r = job;
+      while (r.state === 'working' && Date.now() - started < 20 * 60_000 && box.isConnected) {
+        out.replaceChildren(notice('info', `Canva is making “${job.title}”. This usually takes a few minutes; you can keep working on the post. ${r.message || ''}`.trim()));
+        await new Promise((ok) => setTimeout(ok, (r.wait_seconds || 15) * 1000));
+        try { r = { ...r, ...(await api(`${base}/video/status`, { method: 'POST', body: { job_id: job.job_id, continuation_token: r.continuation_token || job.continuation_token } })) }; } catch (e) { out.replaceChildren(notice('error', e.message)); return; }
+      }
+      if (r.state === 'done') out.replaceChildren(notice('ok', 'The video is ready and saved in your Canva account. Watch it before posting: it is made by AI. Add your caption when you post it.'), result(r));
+      else if (r.state === 'failed') out.replaceChildren(notice('error', `Canva could not make the video. ${r.message || 'Press “Make the video” to try again.'}`));
+      else out.replaceChildren(notice('warn', `Canva is still working. The video will appear in your Canva account when it is ready. ${r.message || ''}`.trim()), result(r));
+    }));
+    box.append(head, h('p', { class: 'hint' }, 'Claude plans a 15-second clip from this post (a real-looking place, a fictional person, four shots and original music, no speech and no words in the picture) and your Canva account makes it. It uses your Canva AI allowance and is saved in your Canva account. Nothing is posted.'),
+      h('div', { class: 'row' }, fmt, btn), out);
+    return box;
+  }
+
   function postEditor({ company, main }, data, p, link) {
     const base = `/api/companies/${company.id}/posts`;
     if (!data.can_write) { add(main, notice('info', 'Only owners, admins and managers write posts.')); return; }
@@ -1233,7 +1272,7 @@
         h('label', { for: 'pt' }, 'Post text (caption) *'), text, micButton(text), count,
         h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ph' }, 'Hashtags'), tags), h('div', {}, h('label', { for: 'pc' }, 'Campaign'), camp),
           h('div', {}, h('label', { for: 'pw' }, 'Planned date and time'), when), h('div', {}, h('label', { for: 'pz' }, 'Time zone'), tz)),
-        visBox, studioBox, out, h('div', { class: 'row' }, saveBtn, h('a', { class: 'button-link', href: p ? link(p.id) : link() }, 'Cancel'))));
+        visBox, studioBox, canvaVideoBox({ company, base, ready: !!data.canva_ready, post: () => [st.spec?.headline, text.value].filter(Boolean).join('\n') }), out, h('div', { class: 'row' }, saveBtn, h('a', { class: 'button-link', href: p ? link(p.id) : link() }, 'Cancel'))));
     drawVisuals();
     drawStudio();
   }
