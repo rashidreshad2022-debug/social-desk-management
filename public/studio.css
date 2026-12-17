@@ -62,3 +62,7 @@
 .vi-dialog { max-width: 560px; width: calc(100% - 32px); border: 0; border-radius: 14px; padding: 18px; }
 .vi-dialog .vi-field { display: grid; gap: 4px; margin: 8px 0; }
 .vi-dialog input, .vi-dialog textarea { width: 100%; box-sizing: border-box; }
+
+.cv-video { border: 1px solid var(--line, #e5e7eb); border-radius: 14px; padding: 14px; margin: 14px 0; background: #fff; }
+.cv-video h3 { margin: 0; }
+.cv-video .row { gap: 10px; flex-wrap: wrap; align-items: center; }
