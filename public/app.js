@@ -962,22 +962,24 @@
   // What to connect for each feature, so a new owner knows exactly what to set up for 100% use.
   function setupChecklist(st, conn) {
     const yes = (ok) => h('span', { class: `badge ${ok ? 'live' : 'planned'}` }, ok ? '✓ Connected' : 'Not connected yet');
+    const link = (url) => h('a', { href: url, target: '_blank', rel: 'noopener', class: 'button-link small' }, 'Open ↗');
     const rows = [
-      ['Email Desk', 'Gmail', 'Needed', st.gmail_ready && (st.mailboxes?.length > 0), 'Read the inbox, sort it, and reply with drafts you approve. Connect each mailbox below with Google.'],
-      ['AI drafting (all features)', 'Claude AI (Anthropic key)', 'Needed', st.ai_ready, 'Writes the replies, captions, articles and video plans. The server owner adds an Anthropic API key (see README). Without it, simple templates are used.'],
-      ['Posts, Marketplace, Photo library (photos & short videos)', 'Canva', 'Recommended', conn.canva?.connected, 'Makes real-looking photos and 10-second videos in your own Canva account (free plan works).'],
-      ['Photos (another way)', 'Picture service (Cloudflare FLUX)', 'Optional', conn.picture?.ready, 'A free picture model on your own Cloudflare account. An alternative to Canva for photos.'],
-      ['Video Editing (automatic)', 'Auphonic and/or Descript', 'Optional', conn.video?.auphonic?.connected || conn.video?.descript?.connected, 'Auphonic edits any language (Persian, Dari, Pashto too); Descript edits English videos. Without one, the video is edited on this server.'],
-      ['Posts & Scheduling (publishing)', 'Buffer', 'Coming (Phase 3)', false, 'Will queue approved posts to Facebook, Instagram, LinkedIn. Not built yet.'],
-      ['Website Content (publishing)', 'WordPress', 'Coming (Phase 2)', false, 'Will publish approved articles to your WordPress site. Not built yet.'],
+      ['Email Desk', 'Gmail', 'https://accounts.google.com/', 'Needed', st.gmail_ready && (st.mailboxes?.length > 0), 'Read the inbox, sort it, and reply with drafts you approve. Connect each mailbox below with the “Connect with Google” button. A free Google account is enough.'],
+      ['AI drafting (all features)', 'Anthropic (Claude) API key', 'https://console.anthropic.com/settings/keys', 'Needed', st.ai_ready, 'Writes the replies, captions, articles and video plans. The server owner creates an API key here and adds it (see README). Without it, simple templates are used.'],
+      ['Posts, Marketplace, Photo library (photos & short videos)', 'Canva', 'https://www.canva.com/signup', 'Recommended', conn.canva?.connected, 'Makes real-looking photos and 10-second videos in your own Canva account (free plan works).'],
+      ['Photos (another way)', 'Cloudflare (FLUX picture model)', 'https://dash.cloudflare.com/sign-up', 'Optional', conn.picture?.ready, 'A free picture model on your own Cloudflare account. An alternative to Canva for photos.'],
+      ['Video Editing — automatic, any language', 'Auphonic', 'https://auphonic.com/accounts/signup/', 'Optional', conn.video?.auphonic?.connected, 'Edits any language — Persian, Dari, Pashto too. Free for 2 hours of video a month. (CapCut and Premiere have no connector, so this does the automatic cutting and cleaning instead.)'],
+      ['Video Editing — automatic, English', 'Descript', 'https://www.descript.com/', 'Optional', conn.video?.descript?.connected, 'Edits English and other Latin-alphabet videos. Without a video editor connected, the video is edited on this server.'],
+      ['Posts & Scheduling (publishing)', 'Buffer', 'https://buffer.com/', 'Coming (Phase 3)', false, 'Will queue approved posts to Facebook, Instagram, LinkedIn. Not built yet.'],
+      ['Website Content (publishing)', 'WordPress', 'https://wordpress.com/', 'Coming (Phase 2)', false, 'Will publish approved articles to your WordPress site. Not built yet.'],
     ];
     return h('section', { class: 'card' },
       h('h2', {}, 'What to connect'),
-      h('p', { class: 'hint' }, 'The list a new owner follows to use every feature. Billing, Team Work Center, Marketplace listings (you post them on Facebook yourself), Approvals and Activity need no connector. The server owner sets SD_SECRET_KEY once (see README) so your keys can be stored safely.'),
-      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Feature'), h('th', {}, 'Connect'), h('th', {}, 'Need'), h('th', {}, 'State'))),
-        h('tbody', {}, rows.map(([feat, connName, need, ok, why]) => h('tr', {},
+      h('p', { class: 'hint' }, 'The list a new owner follows to use every feature. Click “Open ↗” to go to each service and make your account, then connect it on this page below. Billing, Team Work Center, Marketplace listings (you post them on Facebook yourself), Approvals and Activity need no connector. The server owner sets SD_SECRET_KEY once (see README) so your keys can be stored safely.'),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Feature'), h('th', {}, 'Connect'), h('th', {}, 'Link'), h('th', {}, 'Need'), h('th', {}, 'State'))),
+        h('tbody', {}, rows.map(([feat, connName, url, need, ok, why]) => h('tr', {},
           h('td', {}, h('strong', {}, feat), h('div', { class: 'hint' }, why)),
-          h('td', {}, connName), h('td', {}, need),
+          h('td', {}, connName), h('td', {}, link(url)), h('td', {}, need),
           h('td', {}, need.startsWith('Coming') ? h('span', { class: 'badge planned' }, 'Planned') : yes(ok)))))));
   }
 
