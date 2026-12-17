@@ -323,3 +323,14 @@ pre.caption { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; mar
 .mk-pick.disabled { opacity: .55; pointer-events: none; }
 .mk-price { min-width: 200px; }
 .mk-price input { font-size: 1.2em; }
+
+.mk-alert { display: block; text-decoration: none; font-weight: 600; margin-bottom: 10px; }
+.mk-msg { list-style: none; }
+.mk-quote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--line); background: var(--teal-soft); border-radius: 6px; }
+.mk-chat { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mk-chat li { max-width: 80%; padding: 8px 12px; border-radius: 12px; }
+.mk-chat li.in { background: #eef2f7; align-self: flex-start; }
+.mk-chat li.out { background: var(--teal-soft); align-self: flex-end; }
+.mk-k-offer, .mk-k-pickup, .mk-k-address, .mk-k-phone { background: var(--warn-soft); color: var(--warn); }
+.mk-publish .big { font-size: 1.1em; padding: 12px 22px; }
+ul.plain { list-style: none; padding: 0; }

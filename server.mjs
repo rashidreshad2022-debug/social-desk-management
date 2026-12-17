@@ -16,6 +16,7 @@ import { handleTasks } from './lib/tasks.mjs';
 import { handlePosts } from './lib/posts.mjs';
 import { handleServices, canvaCallback } from './lib/services.mjs';
 import { handleMarket, mediaBytes, addVideo, MAX_VIDEO } from './lib/market.mjs';
+import { handleMarketMessages } from './lib/marketmsg.mjs';
 import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
@@ -281,7 +282,7 @@ export function createServer({ dbFile = process.env.SD_DB_FILE ?? 'social-desk.d
       return send(201, addVideo(db, { company, user, lid: path.split('/').at(-2), type: req.headers['content-type'], bytes: Buffer.concat(chunks) }));
     }
     if (sub.startsWith('/marketplace')) {
-      const r = await handleMarket({ db, env, user, company, sub, method: req.method, json });
+      const r = (await handleMarketMessages({ db, env, user, company, sub, method: req.method, json })) ?? (await handleMarket({ db, env, user, company, sub, method: req.method, json }));
       if (r === undefined) throw new HttpError(404, 'Not found.');
       return send(200, r);
     }
