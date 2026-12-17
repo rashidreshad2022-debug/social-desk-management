@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from '../server.mjs';
 import { createInvitation } from '../lib/auth.mjs';
-import { templatePost, wantsMedia, normalizeDesign, safeSvg } from '../lib/posts.mjs';
+import { templatePost, wantsMedia, normalizeDesign, safeSvg, normalizeVisuals } from '../lib/posts.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'sd-posts-'));
 let server, base;
@@ -67,7 +67,7 @@ test('Posts & Scheduling: draft with poster and reel, review, approve the exact 
   const r = await alice.req('POST', `/api/companies/${coA}/posts`, { text: d.text, hashtags: d.hashtags, channels: ['Instagram', 'TikTok'], planned_at: '2026-12-20T10:00', tz: 'America/Toronto', media: d.media, design });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const p = r.data;
-  assert.deepEqual(p.design, { ...design, style: 'photo' });
+  assert.deepEqual(p.design, { ...design, style: 'photo', visuals: [], palette: 'navy' });
   assert.equal(p.status, 'draft');
   // Recording as posted needs the approved version; approval needs review first.
   assert.equal((await alice.req('POST', `/api/companies/${coA}/posts/${p.id}/status`, { action: 'done' })).status, 409);
@@ -123,4 +123,22 @@ test('poster pictures: built-in scenes, safe drawings and small photos are kept;
   const saved = await alice.req('POST', `/api/companies/${coA}/posts`, { text: 'We are hiring', hashtags: '', channels: ['Instagram'], tz: 'America/Toronto', media: { poster: true, video: false }, design: { ...base, art: 'photo', photo } });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   assert.equal(saved.data.design.photo, photo);
+});
+
+test('designed images: short texts and chart numbers are kept, the rest is dropped', async () => {
+  const v = normalizeVisuals([
+    { kind: 'cover', kicker: 'Canada job market', stat: '6.8%', stat_label: 'unemployment rate', title: 'Where the jobs are', body: 'x', items: [], unit: '', source: 'Statistics Canada, LFS, Nov 2026', extra: '<script>' },
+    { kind: 'chart', title: 'Open jobs by sector', items: [{ label: 'Health care', value: 121.456 }, { label: 'Retail', value: 'abc' }], unit: 'k' },
+    { kind: 'slide', title: 'Skilled trades', items: [{ label: 'Paid apprenticeships', value: 0 }] },
+    { kind: 'hack', title: 'y'.repeat(500) }, { kind: 'quote' }, null, 'text',
+    ...Array.from({ length: 6 }, () => ({ kind: 'slide', title: 'more' })),
+  ]);
+  assert.equal(v.length, 6);
+  assert.equal('extra' in v[0], false);
+  assert.deepEqual(v[1].items, [{ label: 'Health care', value: 121.46 }, { label: 'Retail', value: null }]);
+  assert.deepEqual(v[2].items, [{ label: 'Paid apprenticeships', value: null }]);
+  assert.deepEqual([v[3].kind, v[3].title.length], ['slide', 110]);
+  const r = await alice.req('POST', `/api/companies/${coA}/posts`, { text: 'The job market in Canada', channels: ['LinkedIn'], tz: 'America/Toronto', media: { poster: false, video: false }, design: { headline: 'Jobs', palette: 'maple', vsize: 'wide', visuals: v.slice(0, 3) } });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.data.design.visuals.length, r.data.design.palette, r.data.design.vsize, r.data.design.visuals[0].stat], [3, 'maple', 'wide', '6.8%']);
 });

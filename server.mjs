@@ -16,7 +16,7 @@ import { handlePosts } from './lib/posts.mjs';
 import { photoBytes } from './lib/library.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/studio.js': 'studio.js', '/scenes.js': 'scenes.js', '/studio.css': 'studio.css' };
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css', '/parser.js': 'parser.js', '/studio.js': 'studio.js', '/visuals.js': 'visuals.js', '/scenes.js': 'scenes.js', '/studio.css': 'studio.css' };
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 const WRITE = ['owner', 'admin', 'manager'];
 const ADMIN = ['owner', 'admin'];

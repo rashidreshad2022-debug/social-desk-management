@@ -1095,7 +1095,7 @@
     if (!data.can_write) { add(main, notice('info', 'Only owners, admins and managers write posts.')); return; }
     const ST = window.SocialDeskStudio;
     const st = { spec: p?.design?.headline ? p.design : null, media: { ...(p?.media ?? { poster: false, video: false }) } };
-    const brief = h('textarea', { id: 'pb', rows: 3, placeholder: 'e.g. Post about our winter sale: 15% off insulation kits until Jan 10, with a poster and a short reel' });
+    const brief = h('textarea', { id: 'pb', rows: 3, placeholder: 'e.g. Write an article about the job market in Canada with 3 images — or: post about our winter sale, 15% off until Jan 10, with a poster and a short reel' });
     const bout = h('div');
     const chans = Object.fromEntries(data.channels.map((c) => [c, h('input', { type: 'checkbox', id: `ch_${c.replace(/\W/g, '')}`, checked: (p?.channels ?? []).includes(c) })]));
     const text = h('textarea', { id: 'pt', rows: 5, value: p?.text ?? '' });
@@ -1106,6 +1106,14 @@
     const count = h('span', { class: 'hint' });
     const recount = () => { const n = [...`${text.value}${tags.value ? ` ${tags.value}` : ''}`].length; count.textContent = `${n} characters${chans.X?.checked ? ' · X allows 280' : ''}`; count.classList.toggle('late', !!chans.X?.checked && n > 280); };
     [text, tags].forEach((x) => x.addEventListener('input', recount)); Object.values(chans).forEach((c) => c.addEventListener('change', recount)); recount();
+    const VI = window.SocialDeskVisuals;
+    st.vis = p?.design?.visuals ?? [];
+    st.look = { palette: p?.design?.palette, size: p?.design?.vsize };
+    const visBox = h('div');
+    const drawVisuals = () => {
+      visBox.replaceChildren(VI && st.vis.length ? VI.panel({ visuals: st.vis, look: st.look, editable: true, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null,
+        save: saveFile, onChange: (list, look) => { st.vis = list; st.look = look; } }) : '');
+    };
     const studioBox = h('div');
     const drawStudio = (autoVideo = false) => {
       if (!ST) { studioBox.replaceChildren(notice('warn', 'The poster studio could not load. Reload the page.')); return; }
@@ -1124,16 +1132,18 @@
         text.value = d.text; tags.value = d.hashtags; recount();
         st.media = { poster: d.media.poster || st.media.poster, video: d.media.video || st.media.video };
         st.spec = d.design?.headline ? d.design : ST ? { ...ST.fromPost({ text: d.text, hashtags: d.hashtags }), style: d.style ?? 'photo' } : null; st.touched = false;
+        st.vis = d.design?.visuals ?? []; st.look = { palette: d.design?.palette, size: st.look.size };
+        drawVisuals();
         drawStudio(st.media.video);
         const what = [st.media.poster ? 'a poster' : '', st.media.video ? 'a short video' : ''].filter(Boolean).join(' and ');
-        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. A picture that matches the post is being chosen below (from your Photo library first); pick a design, or use your own photo. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
+        bout.replaceChildren(notice('ok', `Caption and hashtags are ready${st.vis.length ? `, with ${st.vis.length} designed image${st.vis.length > 1 ? 's' : ''}` : ''}${what ? `, with ${what} below${st.media.video ? ' (the video is being made now)' : ''}` : ''}. A picture that matches the post is being chosen below (from your Photo library first); pick a design, or use your own photo. ${d.source === 'ai' ? 'Check everything, especially [brackets].' : 'Claude AI is not switched on here, so the text is what you said; edit it freely.'}`));
       } catch (e) { bout.replaceChildren(notice('error', e.message)); }
     }));
     const out = h('div');
     const saveBtn = h('button', { class: 'primary' }, p ? 'Save changes' : 'Save draft');
     saveBtn.addEventListener('click', busy(saveBtn, async () => {
       const body = { text: text.value, hashtags: tags.value, channels: Object.entries(chans).filter(([, c]) => c.checked).map(([n]) => n), planned_at: when.value || null, tz: tz.value.trim(), campaign: camp.value,
-        media: st.media, design: ST ? ST.normalize(st.spec ?? ST.fromPost({ text: text.value, hashtags: tags.value })) : {}, ...(p ? { version: p.version } : {}) };
+        media: st.media, design: { ...(ST ? ST.normalize(st.spec ?? ST.fromPost({ text: text.value, hashtags: tags.value })) : {}), visuals: st.vis, palette: st.look.palette, vsize: st.look.size }, ...(p ? { version: p.version } : {}) };
       try {
         const saved = await api(p ? `${base}/${p.id}` : base, { method: p ? 'PUT' : 'POST', body });
         location.hash = link(saved.id);
@@ -1148,7 +1158,8 @@
         h('label', { for: 'pt' }, 'Post text (caption) *'), text, micButton(text), count,
         h('div', { class: 'grid2' }, h('div', {}, h('label', { for: 'ph' }, 'Hashtags'), tags), h('div', {}, h('label', { for: 'pc' }, 'Campaign'), camp),
           h('div', {}, h('label', { for: 'pw' }, 'Planned date and time'), when), h('div', {}, h('label', { for: 'pz' }, 'Time zone'), tz)),
-        studioBox, out, h('div', { class: 'row' }, saveBtn, h('a', { class: 'button-link', href: p ? link(p.id) : link() }, 'Cancel'))));
+        visBox, studioBox, out, h('div', { class: 'row' }, saveBtn, h('a', { class: 'button-link', href: p ? link(p.id) : link() }, 'Cancel'))));
+    drawVisuals();
     drawStudio();
   }
 
@@ -1183,6 +1194,7 @@
       p.status === 'done' ? notice('ok', `Recorded as posted on ${when(p.done_at)}${p.done_url ? ` · ${p.done_url}` : ''}. Social Desk did not post it itself.`) : null,
       p.status === 'approved' ? notice('info', `To post: ${[p.media.poster ? 'download the poster' : '', p.media.video ? 'make and download the short video' : ''].filter(Boolean).join(', ') || 'copy the caption'}${p.media.poster || p.media.video ? ', copy the caption with hashtags' : ''}, and post them together on ${p.channels.join(', ')}. Then press “I posted it”.`) : null,
       out,
+      window.SocialDeskVisuals && p.design?.visuals?.length ? window.SocialDeskVisuals.panel({ visuals: p.design.visuals, look: { palette: p.design.palette, size: p.design.vsize }, brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null, save: saveFile }) : null,
       ST ? ST.panel({ spec: p.design?.headline ? p.design : ST.fromPost(p), media: p.media, editable: false, format: studioFormat(p), brand: company.trading_name || company.legal_name || company.name || '', logoSrc: company.has_logo ? `/api/companies/${company.id}/logo` : null, save: saveFile, caption: () => caption(p) }) : null,
       h('section', { class: 'card' }, h('h2', { class: 'tight' }, 'Caption'), h('pre', { class: 'caption' }, caption(p))),
       w ? h('div', { class: 'row' },

@@ -46,3 +46,19 @@
 .st-credit:empty { display: none; }
 .st-q { display: grid; gap: 3px; font-size: 13px; }
 .st-q input { width: 100%; box-sizing: border-box; }
+/* Designed images (public/visuals.js) */
+.vi-panel { border: 1px solid var(--line, #e5e7eb); border-radius: 14px; padding: 14px; margin: 14px 0; background: #fff; }
+.vi-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.vi-head h3 { margin: 0; }
+.vi-warn { background: #fff7e6; border: 1px solid #f5d48a; border-radius: 10px; padding: 8px 12px; margin: 10px 0; font-size: 14px; }
+.vi-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.vi-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.vi-item { display: grid; gap: 6px; align-content: start; }
+.vi-canvas { width: 100%; height: auto; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.15); display: block; }
+.vi-meta { display: grid; font-size: 14px; }
+.vi-src { color: #6b7280; font-size: 12px; }
+.vi-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.vi-actions button { padding: 4px 10px; font-size: 13px; }
+.vi-dialog { max-width: 560px; width: calc(100% - 32px); border: 0; border-radius: 14px; padding: 18px; }
+.vi-dialog .vi-field { display: grid; gap: 4px; margin: 8px 0; }
+.vi-dialog input, .vi-dialog textarea { width: 100%; box-sizing: border-box; }
